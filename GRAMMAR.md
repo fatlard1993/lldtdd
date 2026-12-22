@@ -284,6 +284,34 @@ before a drag can dismiss it. A concrete perspective simply says so:
 That is why "this claim needs a starting-state mechanism" is usually wrong. It is true of the pattern
 path and false of the perspective path.
 
+### Ending in an observation
+
+A perspective that reads a private field, a class name or an option breaks when the component is refactored, and can
+stay green when the behavior is broken. For the questions any component can answer, end in one of these instead:
+
+```markdown
+- a positive `timeout` dismisses it that long after it opens; a falsy one never does
+  - new Subject({ timeout: 0 }) captures kept then new Subject({ timeout: 30 }) captures going
+    then kept.open() then going.open() -> kept stays && going leaves after 30ms
+```
+
+| Outcome | Holds when |
+|---|---|
+| `n is there`, `n is gone` | its element is in the document, or isn't |
+| `n is open`, `n is closed` | its `isOpen` says so; a native dialog has to agree |
+| `n announces assertively`, `n announces politely` | its `aria-live`, or else its `role`, has a screen reader do so |
+| `n stays`, `n stays open`, `n stays closed` | it does for the next ten minutes |
+| `n leaves after 4s`, `n opens after 200ms`, `n closes after 1s` | it does at that moment, and not a millisecond before |
+| `n leaves`, `n opens`, `n closes` | it does some time in the next ten minutes, and hadn't already |
+
+`n` is a component or an element. Join them, and ordinary expressions, with `&&`. Every time counts from the end of
+the steps, and an expression is read there too.
+
+`wait 40ms` is a step. It and the timed outcomes run on a held clock, so ten minutes cost nothing and a millisecond
+counts. A step that awaits a real `setTimeout` would never finish on one: use `wait`.
+
+An outcome close to these but not one of them (`n is gonne`) stays pending, and so does one in a `**browser:**` group.
+
 ### Vocabulary comes from the claim above
 
 A perspective is written as a follow-on and inherits the claim's nouns -- "does the Tooltip component

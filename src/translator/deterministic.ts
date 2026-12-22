@@ -1,4 +1,5 @@
 import type { RawAssertion, TestCase, ActionStep, AssertionStep } from "../types.ts";
+import { observedScenario } from "./observed.ts";
 
 // ── Value patterns ────────────────────────────────────────────────────
 
@@ -138,6 +139,19 @@ export function tryDeterministic(
   // `Subject` is how the document names the module's default export; it becomes the constructor the
   // generated file already binds.
   if (assertion.scenario && outcome) {
+    const observed = observedScenario(assertion.scenario, outcome, bindSubject);
+    // The page a browser claim runs in has no runtime to ask, so an observation there stays pending
+    if (observed === "unreadable" || (observed !== null && ctx?.browser)) return null;
+    if (observed !== null) {
+      return {
+        description: assertion.raw,
+        setup: [],
+        action: { args: [], fromClaim: true },
+        assertion: { type: "inspect", code: observed },
+        source: "deterministic",
+      };
+    }
+
     // A group marked `**browser:** true` sends its steps *into* a real page. The claims that need it
     // are about layout, which happy-dom does not compute -- it reports 0 for every measurement, so
     // running them here would answer the question with a number that means "nobody laid this out".

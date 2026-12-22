@@ -245,6 +245,9 @@ doesn't crash. It stays pending. To make a claim checkable, give it one of:
 - an outcome: `- wrong password -> \`AuthError\``
 - an inline call: `- addItem("sess1", "sku-out") -> \`CartError\``
 - a perspective: an indented sub-claim carrying the concrete check
+- for a component, a perspective that ends by asking it something, rather than by reading its fields:
+  `- new Subject({ timeout: 30 }) captures n then n.open() -> n leaves after 30ms`
+  (see [Ending in an observation](./GRAMMAR.md#ending-in-an-observation))
 
 `lldtdd lint` names the claims in a document that can only ever be pending, so you don't have to
 find them by reading run output.

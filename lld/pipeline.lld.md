@@ -52,6 +52,21 @@ implementation source alone.
 - a claim no rule matches is recorded as pending, not turned into a test that would pass without checking anything; pending says "this intent is documented but not yet verified", which is true, and a green from a guess says something false
   - does an unmatchable claim produce a test case tagged `pending`?
 
+## A component's check can end by asking what anyone could see
+**method:** `translate`
+
+The author writes how to reach the behavior, and the outcome asks whether the component is there,
+open, or announced. A check that reads a private field instead breaks when the field is renamed, and
+stays green when the field is right and the behavior is not.
+
+Deriving the setup from the claim's wording as well was tried and rejected. The questions carried
+over from one component to the next; the sentences did not.
+
+- an outcome can ask a component what it does over time; the time is simulated, so a stated moment is exact and "stays" costs nothing to watch
+  - runDocument("lld/fixtures/observed.lld.md") captures r → r.passed === 1 && r.failed === 0
+- an outcome that is nearly such a question stays pending; run as code, a slip in one check would break the generated file for every claim in it
+  - runDocument("lld/fixtures/observed.lld.md") captures r → r.pending === 2
+
 ## Document-level lifecycle reaches the groups that did not override it
 **method:** `translate`
 

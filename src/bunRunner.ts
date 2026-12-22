@@ -14,7 +14,7 @@ export const RUNTIME_MODULE_PATH = new URL("./runtime.ts", import.meta.url).path
 export const RUNTIME_EXPORTS = [
   "createDbLifecycle", "createEntityRegistry", "withSeedAndRead", "withIsolationTest",
   "withFaultInjection", "withOrderTracking", "withMountedComponent",
-  "withMockFetch", "subscribeSpy",
+  "withMockFetch", "subscribeSpy", "withClock", "unmet",
 ] as const;
 const RUNTIME_IMPORT = `import { ${RUNTIME_EXPORTS.join(", ")} } from ${JSON.stringify(RUNTIME_MODULE_PATH)};`;
 

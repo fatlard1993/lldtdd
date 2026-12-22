@@ -1,0 +1,93 @@
+// Outcomes that ask a component something, in place of reading its insides:
+//
+//   -> n is gone                      -> kept stays && going leaves after 30ms
+//   -> p opens after 200ms            -> calls[0] === n && n is gone
+//
+// None of these is JavaScript, so a part that is one can't be mistaken for an expression, or the reverse.
+
+import type { ScenarioStep } from "../types.ts";
+
+const NAME = /[a-zA-Z_$][\w$]*(?:\[\d+\]|\.[\w$]+)*/.source;
+const TIME = /(\d+(?:\.\d+)?)\s*(ms|s)/.source;
+
+type State = "there" | "gone" | "open" | "closed" | "announced assertively" | "announced politely";
+
+const NOW = new RegExp(`^(${NAME}) is (there|gone|open|closed)$`);
+const ANNOUNCES = new RegExp(`^(${NAME}) announces (assertively|politely)$`);
+const STAYS = new RegExp(`^(${NAME}) stays(?: (open|closed))?$`);
+const BECOMES = new RegExp(`^(${NAME}) (leaves|opens|closes)(?: after ${TIME})?$`);
+const WAIT = new RegExp(`^wait ${TIME}$`);
+
+const BECOMING: Record<string, State> = { leaves: "gone", opens: "open", closes: "closed" };
+
+/** A word of this vocabulary after a name: close to an observation, whether or not it is one. */
+const NEARLY = new RegExp(`${NAME}\\s+(?:is|stays|leaves|opens|closes|announces)\\b`);
+
+const toMs = (amount: string, unit: string): number => Number(amount) * (unit === "s" ? 1000 : 1);
+
+/** One observation, as the source text of a check for the runtime's `unmet`, or null. */
+function check(part: string): { code: string; timed: boolean } | null {
+  const emit = (name: string, state: State, when?: string | number) => ({
+    code: `{ of: ${name}, name: ${JSON.stringify(name)}, state: ${JSON.stringify(state)}${when === undefined ? "" : `, when: ${JSON.stringify(when)}`} }`,
+    timed: when !== undefined,
+  });
+
+  const now = part.match(NOW);
+  if (now) return emit(now[1], now[2] as State);
+  const announces = part.match(ANNOUNCES);
+  if (announces) return emit(announces[1], `announced ${announces[2]}` as State);
+  const stays = part.match(STAYS);
+  if (stays) return emit(stays[1], (stays[2] ?? "there") as State, "always");
+  const becomes = part.match(BECOMES);
+  if (becomes) return emit(becomes[1], BECOMING[becomes[2]], becomes[3] ? toMs(becomes[3], becomes[4]) : "eventually");
+  return null;
+}
+
+/** Splits at each `&&` outside brackets and quotes. */
+function conjuncts(outcome: string): string[] {
+  const parts: string[] = [];
+  let depth = 0, quote = "", start = 0;
+  for (let i = 0; i < outcome.length; i++) {
+    const c = outcome[i];
+    if (quote) { if (c === quote && outcome[i - 1] !== "\\") quote = ""; continue; }
+    if (`"'\``.includes(c)) quote = c;
+    else if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (depth === 0 && outcome.startsWith("&&", i)) { parts.push(outcome.slice(start, i)); start = i + 2; i++; }
+  }
+  return [...parts, outcome.slice(start)].map(part => part.trim());
+}
+
+const withoutStrings = (code: string): string => code.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "''");
+
+/**
+ * The test body for a scenario that observes or waits: null when it does neither, and "unreadable" when it
+ * nearly does, which has to stay pending rather than reach the generated file as broken code.
+ */
+export function observedScenario(steps: ScenarioStep[], outcome: string, bind: (code: string) => string): string | "unreadable" | null {
+  const parts = conjuncts(outcome).map(part => ({ part, check: check(part) }));
+  const waits = steps.some(step => WAIT.test(step.expression));
+  const observes = parts.some(part => part.check);
+
+  if (parts.some(({ part, check }) => !check && NEARLY.test(withoutStrings(part)))) return "unreadable";
+  if (!waits && !observes) return null;
+
+  const clocked = waits || parts.some(part => part.check?.timed);
+  // Under a held clock a real wait never ends
+  if (clocked && steps.some(step => /^await\s+new\s+Promise\b.*\bsetTimeout\b/.test(step.expression))) return "unreadable";
+
+  const lines = steps.map(({ expression, captures }) => {
+    const wait = expression.match(WAIT);
+    if (wait) return `await _clock.wait(${toMs(wait[1], wait[2])});`;
+    return captures ? `const ${captures} = ${bind(expression)};` : `${bind(expression)};`;
+  });
+  const expressions = parts.filter(part => !part.check).map(({ part }) => `expect(${bind(part)}).toBe(true);`);
+  const checks = parts.flatMap(part => part.check?.code ?? []);
+
+  const body = [
+    ...lines,
+    ...expressions,
+    ...(checks.length ? [`expect(await unmet([${checks.join(", ")}]${clocked ? ", _clock" : ""})).toEqual([]);`] : []),
+  ];
+  return (clocked ? [`await withClock(async _clock => {`, ...body, `});`] : body).join("\n");
+}
