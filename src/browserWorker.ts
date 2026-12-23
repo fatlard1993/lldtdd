@@ -10,12 +10,14 @@
 // process gets a JSON answer over a pipe. It also keeps the browser's lifetime off the test process
 // entirely, so an interrupted suite cannot strand it.
 //
-// Protocol: one JSON object on stdin -- { modulePath, body } -- and one on stdout:
-// { ok: true, value } or { ok: false, error }.
+// Protocol: a line of JSON on stdin -- { modulePath, body } -- is answered by one on stdout:
+// { ok: true, value } or { ok: false, error }. One worker, and so one browser, answers every claim a test
+// process has, in turn, and stops when stdin closes.
 
 import { mkdtemp, readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
+import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { findBrowser } from "./browser.ts";
 import { trackTempDir, trackTempProcess } from "./tempFiles.ts";
@@ -35,8 +37,14 @@ function httpGet(port: number, path: string): Promise<string> {
   });
 }
 
-interface Session {
+interface Page {
   send(method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  close(): Promise<unknown>;
+}
+
+interface Session {
+  /** A tab of its own, so nothing one claim leaves behind can answer the next. */
+  open(): Promise<Page>;
   close(): void;
 }
 
@@ -129,8 +137,7 @@ async function session(): Promise<Session | null> {
     });
 
     let nextId = 0;
-    let sessionId: string | undefined;
-    const rpc = (method: string, params: Record<string, unknown> = {}, useSession = true) =>
+    const rpc = (method: string, params: Record<string, unknown> = {}, sessionId?: string) =>
       new Promise<Record<string, unknown>>((resolve, reject) => {
         const id = ++nextId;
         const onMessage = (e: MessageEvent) => {
@@ -142,15 +149,19 @@ async function session(): Promise<Session | null> {
         };
         ws.addEventListener("message", onMessage);
         ws.send(JSON.stringify({
-          id, method, params, ...(useSession && sessionId ? { sessionId } : {}),
+          id, method, params, ...(sessionId ? { sessionId } : {}),
         }));
       });
 
-    const target = await rpc("Target.createTarget", { url: "about:blank" }, false);
-    const attached = await rpc(
-      "Target.attachToTarget", { targetId: target.targetId, flatten: true }, false,
-    );
-    sessionId = String(attached.sessionId);
+    const open = async (): Promise<Page> => {
+      const { targetId } = await rpc("Target.createTarget", { url: "about:blank" });
+      const attached = await rpc("Target.attachToTarget", { targetId, flatten: true });
+      const sessionId = String(attached.sessionId);
+      return {
+        send: (method, params) => rpc(method, params, sessionId),
+        close: () => rpc("Target.closeTarget", { targetId }),
+      };
+    };
 
     // Registered with the same reaper that handles scratch files, so a signal kills the browser and
     // removes its profile. `process.on("exit")` alone does not run on Ctrl-C, and an interrupted run
@@ -161,7 +172,7 @@ async function session(): Promise<Session | null> {
     // flush, so there is nothing to be polite about.
     const close = () => { try { ws.close(); } catch {} proc.kill(9); };
     trackTempProcess(close);
-    return { send: rpc, close };
+    return { open, close };
   })();
   return shared;
 }
@@ -239,14 +250,15 @@ export async function runInPage(modulePath: string, body: string): Promise<unkno
     },
   });
 
+  const page = await s.open();
   try {
-    await s.send("Page.navigate", { url: `http://127.0.0.1:${server.port}/` });
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${server.port}/` });
 
     // Poll for the module having run, rather than wiring up load events: the bundle's whole job is to
     // define this function, so its presence is the signal that matters.
     let ready = false;
     for (let i = 0; i < 200 && !ready; i++) {
-      const probe = await s.send("Runtime.evaluate", {
+      const probe = await page.send("Runtime.evaluate", {
         expression: `typeof globalThis.__lld_run`, returnByValue: true,
       }) as EvalResult;
       ready = probe.result?.value === "function";
@@ -254,7 +266,7 @@ export async function runInPage(modulePath: string, body: string): Promise<unkno
     }
     if (!ready) throw new Error(`runInPage: the page module never defined __lld_run within 5s -- it likely threw at import`);
 
-    const result = await s.send("Runtime.evaluate", {
+    const result = await page.send("Runtime.evaluate", {
       expression: `__lld_run()`, returnByValue: true, awaitPromise: true,
     }) as EvalResult;
     const runError = failure(result);
@@ -262,6 +274,7 @@ export async function runInPage(modulePath: string, body: string): Promise<unkno
 
     return result.result?.value;
   } finally {
+    await page.close();
     server.stop(true);
   }
 }
@@ -269,19 +282,25 @@ export async function runInPage(modulePath: string, body: string): Promise<unkno
 
 // ── entry ─────────────────────────────────────────────────────────────
 
-const input = await new Response(Bun.stdin.stream()).text();
-try {
-  const { modulePath, body } = JSON.parse(input) as { modulePath: string; body: string };
-  const value = await runInPage(modulePath, body);
-  console.log(JSON.stringify({ ok: true, value }));
-} catch (e) {
-  console.log(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }));
-} finally {
-  // Closed here rather than left to the exit handler. This worker runs one claim and stops, so the
-  // browser can go down before the profile directory is removed -- and that ordering matters: the
-  // signal-path handler kills and deletes in the same tick, which raced Chrome releasing its files
-  // and left one profile directory behind per run. Waiting a moment makes the normal path clean; the
-  // exit handler stays as the backstop for an interrupted one.
+const questions = createInterface({ input: process.stdin });
+
+// Once stdin ends there is no one to answer, whatever a page is still doing: one stuck in a loop would
+// otherwise keep its browser running after the run is over. The browser goes down before its profile
+// directory is removed; the signal-path handler does both in one tick, which raced Chrome releasing its
+// files and left a profile behind. The exit handler stays as the backstop.
+questions.on("close", async () => {
   await closeSharedSession();
+  process.exit(0);
+});
+
+let turn = Promise.resolve();
+questions.on("line", line => { turn = turn.then(() => answer(line)); });
+
+async function answer(line: string): Promise<void> {
+  try {
+    const { modulePath, body } = JSON.parse(line) as { modulePath: string; body: string };
+    console.log(JSON.stringify({ ok: true, value: await runInPage(modulePath, body) }));
+  } catch (e) {
+    console.log(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+  }
 }
-process.exit(0);

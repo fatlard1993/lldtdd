@@ -54,6 +54,46 @@ describe("browser-backed claims", () => {
     expect(height).toBe(137);
   }, 60_000);
 
+  it.skipIf(!hasChrome)("keeps what one claim leaves in the page from the next, though they share a browser", async () => {
+    const mod = await browserFixture();
+    const [left, found] = await Promise.all([
+      inBrowser(mod, `globalThis.left = 1; document.body.append("left"); return document.body.textContent;`),
+      inBrowser(mod, `return [typeof globalThis.left, document.body.textContent];`),
+    ]);
+    expect(left).toBe("left");
+    expect(found).toEqual(["undefined", ""]);
+  }, 60_000);
+
+  it.skipIf(!hasChrome)("sleeps while the page is busy, leaving the machine to it", async () => {
+    const mod = await browserFixture();
+    await inBrowser(mod, `return 1;`);
+    const before = process.cpuUsage();
+    await inBrowser(mod, `await new Promise(resolve => setTimeout(resolve, 1000)); return 1;`);
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(500);
+  }, 60_000);
+
+  it.skipIf(!hasChrome)("leaves no browser running when a page is stuck and the run is over", async () => {
+    const mod = await browserFixture();
+    const script = join(await mkdtemp(join(tmpdir(), "lldtdd-browser-fixture-")), "stuck.ts");
+    trackTempDir(join(script, ".."));
+    await Bun.write(script, `
+      import { inBrowser } from ${JSON.stringify(join(import.meta.dir, "browser.ts"))};
+      await inBrowser(${JSON.stringify(mod)}, "return 1;");
+      const { stdout } = Bun.spawnSync(["pgrep", "-P", String(process.pid), "-f", "browserWorker"]);
+      void inBrowser(${JSON.stringify(mod)}, "while (true) {}").catch(() => {});
+      await Bun.sleep(500);
+      console.log(stdout.toString().trim());
+      process.exit(0);
+    `);
+    const pid = Number((await new Response(Bun.spawn(["bun", script], { stdout: "pipe" }).stdout).text()).trim());
+    expect(pid).toBeGreaterThan(0);
+
+    const running = () => { try { return process.kill(pid, 0); } catch { return false; } };
+    for (let i = 0; i < 100 && running(); i++) await Bun.sleep(50);
+    expect(running()).toBe(false);
+  }, 60_000);
+
   it.skipIf(!hasChrome)("reports a page exception rather than a silent false answer", async () => {
     const mod = await browserFixture();
     await expect(inBrowser(mod, `throw new Error("deliberate");`)).rejects.toThrow(/deliberate/);

@@ -612,7 +612,9 @@ Protocol directly -- there is no Playwright or Puppeteer dependency, and no brow
 found on `PATH`; if there is no browser, those claims stay **pending**, because the question was never
 put to anything.
 
-Marking is per group and is not inherited: a browser costs seconds, so it applies only where asked.
+Marking is per group and is not inherited: a browser takes time to start, so it applies only where asked. A
+document's browser claims share one, and each gets a tab of its own, so nothing one leaves in the page can answer the
+next. Mutation testing starts one for every mutant, so that a browser one of them brings down fails no other.
 
 **What does not derive**
 

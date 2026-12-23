@@ -16,6 +16,7 @@
 // src/ast/index.ts), which is why this file never throws for a missing browser.
 
 import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 /** Executables to try, in order. A system Chrome is preferred over a downloaded one because it is
  *  the browser the developer already trusts, and because nothing here needs a pinned version. */
@@ -70,22 +71,49 @@ export async function findBrowser(): Promise<string | null> {
 export async function inBrowser(modulePath: string, body: string): Promise<unknown> {
   if (!(await findBrowser())) return undefined;
 
-  const worker = new URL("./browserWorker.ts", import.meta.url).pathname;
-  const proc = Bun.spawn(["bun", worker], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  proc.stdin.write(JSON.stringify({ modulePath, body }));
-  proc.stdin.end();
+  worker ??= startWorker();
+  const answer = await worker.ask(JSON.stringify({ modulePath, body }));
+  if (!answer.ok) throw new Error(answer.error ?? "inBrowser: the browser worker failed");
+  return answer.value;
+}
 
-  const [out, err] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  await proc.exited;
+interface Answer { ok: boolean; value?: unknown; error?: string }
+interface Worker { ask(question: string): Promise<Answer> }
 
-  const line = out.trim().split("\n").filter(Boolean).pop();
-  if (!line) {
-    throw new Error(`inBrowser: the browser worker produced no result${err.trim() ? ` -- ${err.trim()}` : ""}`);
-  }
-  const parsed = JSON.parse(line) as { ok: boolean; value?: unknown; error?: string };
-  if (!parsed.ok) throw new Error(parsed.error ?? "inBrowser: the browser worker failed");
-  return parsed.value;
+/** Shared by every claim in the process, since a browser takes longer to start than a claim to answer. It stops when
+ *  this process does and its stdin closes; `bun test` ends without waiting for it. Unreferenced, it would leave Bun
+ *  nothing to sleep on, and waiting for an answer would spin a core. */
+let worker: Worker | null = null;
+
+function startWorker(): Worker {
+  const proc = Bun.spawn(["bun", fileURLToPath(new URL("./browserWorker.ts", import.meta.url))], {
+    stdin: "pipe", stdout: "pipe", stderr: "pipe",
+  });
+  const errors = new Response(proc.stderr).text();
+  const waiting: Array<{ resolve(answer: Answer): void; reject(error: Error): void }> = [];
+
+  const started: Worker = {
+    ask: question => new Promise((resolve, reject) => {
+      waiting.push({ resolve, reject });
+      proc.stdin.write(`${question}\n`);
+      proc.stdin.flush();
+    }),
+  };
+
+  void (async () => {
+    const decoder = new TextDecoder();
+    let text = "";
+    for await (const chunk of proc.stdout) {
+      text += decoder.decode(chunk, { stream: true });
+      const lines = text.split("\n");
+      text = lines.pop() ?? "";
+      for (const line of lines) waiting.shift()?.resolve(JSON.parse(line) as Answer);
+    }
+    // Gone before this process: the next claim starts another
+    if (worker === started) worker = null;
+    const why = (await errors).trim();
+    for (const { reject } of waiting) reject(new Error(`inBrowser: the browser worker stopped${why ? ` -- ${why}` : ""}`));
+  })();
+
+  return started;
 }
