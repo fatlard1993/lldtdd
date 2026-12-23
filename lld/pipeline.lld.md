@@ -65,7 +65,9 @@ over from one component to the next; the sentences did not.
 - an outcome can ask a component what it does over time; the time is simulated, so a stated moment is exact and "stays" costs nothing to watch
   - runDocument("lld/fixtures/observed.lld.md") captures r → r.passed === 1 && r.failed === 0
 - an outcome that is nearly such a question stays pending; run as code, a slip in one check would break the generated file for every claim in it
-  - runDocument("lld/fixtures/observed.lld.md") captures r → r.pending === 2
+  - runDocument("lld/fixtures/observed.lld.md") captures r → r.pending === 4
+- where something ended up can be asked only of a real browser; without layout every box is empty at the corner, and any answer would be a guess, so elsewhere it stays pending
+  - runDocument("lld/fixtures/observed.lld.md") captures r → r.pending === 4
 
 ## Document-level lifecycle reaches the groups that did not override it
 **method:** `translate`

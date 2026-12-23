@@ -1,10 +1,14 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (!(globalThis as { document?: unknown }).document) GlobalRegistrator.register();
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { parse } from "./parser.ts";
 import { tryDeterministic } from "./translator/deterministic.ts";
 import { unmet, withClock } from "./runtime.ts";
+import { findBrowser, inBrowser } from "./browser.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /** A component nothing here was written against, with each timing and state an option. */
 class Banner {
@@ -87,11 +91,73 @@ describe("what it leaves alone", () => {
   ];
   for (const [why, check] of pending) it(`pending: ${why}`, () => expect(translated(check)).toBeNull());
 
+  it("pending: a timed outcome in a page, whose clock isn't held", () =>
+    expect(translated("new Subject() captures b -> b leaves after 30ms", true)).toBeNull());
+
   it("pending: anything in a browser group on a machine without one, which happy-dom would answer wrongly", () => {
     const scenario = parse("# B\n\n> ./b.ts\n\n## G\n\n- new Subject() captures b -> b.elem.offsetHeight === 0\n", "/tmp/b.lld.md").groups[0].assertions[0];
     expect(tryDeterministic(scenario, { browserMissing: true, modulePath: "/tmp/b.ts" })).toBeNull();
     expect(tryDeterministic(scenario, { modulePath: "/tmp/b.ts" })).not.toBeNull();
   });
-  it("pending: an observation in a browser group", () =>
-    expect(translated("new Subject() captures b -> b is gone", true)).toBeNull());
+
+  it("pending: a place outside a browser group, where nothing is laid out", () => {
+    expect(translated("new Subject() captures b -> b is on screen")).toBeNull();
+    expect(translated("new Subject() captures b then new Subject() captures c -> c is just below b")).toBeNull();
+  });
+});
+
+describe.skipIf(!(await findBrowser()))("an outcome that asks where something is, in a real page", () => {
+  /** One page for them all: each launch costs a second or so. */
+  const SCENE = `
+    const at = (left, top, width, height) => {
+      const elem = document.createElement("div");
+      elem.style.cssText = "position:fixed;left:" + left + "px;top:" + top + "px;width:" + width + "px;height:" + height + "px";
+      document.body.append(elem);
+      return elem;
+    };
+    const b = at(200, 200, 100, 30), point = new DOMRect(300, 230), hidden = at(0, 0, 10, 10);
+    hidden.style.display = "none";
+    const under = { elem: at(210, 236, 100, 30) }, far = at(200, 400, 50, 20), aside = at(400, 236, 50, 20);
+    const over = at(250, 210, 100, 30), beside = at(306, 200, 50, 30), off = at(-20, 0, 50, 50), sliding = at(200, 600, 50, 20);
+    sliding.animate([{ top: "600px" }, { top: "236px" }], { duration: 300, fill: "forwards" });
+  `;
+  const EXPECTED: Array<[string, true | string]> = [
+    ["under is just below b", true],
+    ["b is just above under", true],
+    ["beside is just right of b", true],
+    ["b is just left of beside", true],
+    ["far is below b", true],
+    ["far is just below b", "far is not just below b: far 200,400 to 250,420; b 200,200 to 300,230"],
+    ["aside is below b", true],
+    ["aside is just below b", "aside is not just below b"],
+    ["b is just above point", true],
+    ["over is clear of b", "over is not clear of b"],
+    ["under is clear of b", true],
+    ["over is below b", "over is not below b"],
+    ["b is on screen", true],
+    ["off is on screen", "off is not on screen: -20,0 to 30,50"],
+    ["sliding is just below b", true],
+    ["b is there", true],
+    ["b is gone", "b is not gone"],
+    ["hidden is above b", "hidden isn't drawn"],
+  ];
+
+  let answers: string[][];
+  let dir: string;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "lldtdd-placed-"));
+    const module = join(dir, "m.js");
+    await Bun.write(module, "export default class {}");
+    const asked = EXPECTED.map(([outcome]) => {
+      const checks = (translated(`new Subject() captures s -> ${outcome}`, true)?.assertion.code ?? "").match(/unmetInPage\((.*)\)\];"\);/)![1];
+      return `await unmetInPage(${JSON.parse(`"${checks}"`)}).catch(e => [e.message])`;
+    });
+    answers = await inBrowser(module, `${SCENE} return [${asked.join(", ")}];`) as string[][];
+  }, 60_000);
+  afterAll(() => rm(dir, { recursive: true, force: true }));
+
+  EXPECTED.forEach(([outcome, expected], i) => it(`${expected === true ? "holds" : "fails"}: ${outcome}`, () => {
+    if (expected === true) expect(answers[i]).toEqual([]);
+    else expect(answers[i].join()).toContain(expected);
+  }));
 });

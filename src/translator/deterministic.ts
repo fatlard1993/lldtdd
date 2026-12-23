@@ -141,9 +141,8 @@ export function tryDeterministic(
   if (assertion.scenario && outcome) {
     if (ctx?.browserMissing) return null;
 
-    const observed = observedScenario(assertion.scenario, outcome, bindSubject);
-    // The page a browser claim runs in has no runtime to ask, so an observation there stays pending
-    if (observed === "unreadable" || (observed !== null && ctx?.browser)) return null;
+    const observed = observedScenario(assertion.scenario, outcome, bindSubject, ctx?.browser ? ctx.modulePath : undefined);
+    if (observed === "unreadable") return null;
     if (observed !== null) {
       return {
         description: assertion.raw,

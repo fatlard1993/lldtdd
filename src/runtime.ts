@@ -16,6 +16,7 @@
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { STATES, type ObservedCheck } from "./observables.ts";
 
 interface DatabaseLike {
   init(opts: { path: string }): Promise<void>;
@@ -317,56 +318,6 @@ export async function withMountedComponent<T>(
   }
 }
 
-/** A component, or an element itself. */
-type Observable = Element | ({ elem?: Element | null } & Record<string, unknown>);
-
-const elementOf = (subject: Observable): Element | null =>
-  subject instanceof Element ? subject : subject.elem ?? null;
-
-const LIVE_BY_ROLE: Record<string, string> = { alert: "assertive", status: "polite", log: "polite" };
-
-/** What can be asked of any component. None of these reads its private state. */
-const OBSERVABLES = {
-  present: (subject: Observable): boolean => Boolean(elementOf(subject)?.isConnected),
-
-  /** Its own `isOpen`, held to what a native dialog says when it is one. */
-  open(subject: Observable): boolean {
-    const member = (subject as Record<string, unknown>).isOpen;
-    const said = typeof member === "function" ? member.call(subject) : member;
-    const elem = elementOf(subject);
-    const native = elem?.tagName === "DIALOG" ? Boolean((elem as HTMLDialogElement).open) : undefined;
-    if (typeof said !== "boolean") {
-      if (native === undefined) throw new Error("it has no `isOpen` to ask, and isn't a dialog");
-      return native;
-    }
-    if (native !== undefined && said !== native) throw new Error(`isOpen says ${said}, but the dialog element says ${native}`);
-    return said;
-  },
-
-  /** How a screen reader hears it: an explicit `aria-live` outranks the role's own. */
-  announced(subject: Observable): string {
-    const elem = elementOf(subject);
-    return elem?.getAttribute("aria-live") ?? LIVE_BY_ROLE[elem?.getAttribute("role") ?? ""] ?? "off";
-  },
-};
-
-const STATES: Record<string, (subject: Observable) => boolean> = {
-  there: OBSERVABLES.present,
-  gone: subject => !OBSERVABLES.present(subject),
-  open: OBSERVABLES.open,
-  closed: subject => !OBSERVABLES.open(subject),
-  "announced assertively": subject => OBSERVABLES.announced(subject) === "assertive",
-  "announced politely": subject => OBSERVABLES.announced(subject) === "polite",
-};
-
-export interface ObservedCheck {
-  of: Observable;
-  name: string;
-  state: string;
-  /** Left out, now. A number is the moment it becomes so, in milliseconds, and not before. */
-  when?: number | "always" | "eventually";
-}
-
 export interface Clock { wait(ms: number): Promise<void> }
 
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
@@ -404,7 +355,7 @@ export async function unmet(checks: ObservedCheck[], clock?: Clock): Promise<str
   for (let now = 0; ; ) {
     for (const check of checks) {
       const { of, name, state, when } = check;
-      const holds = STATES[state](of);
+      const holds = STATES[state as string](of);
       if (when === undefined) {
         if (now === 0 && !holds) problems.add(`${name} is not ${state}`);
       } else if (when === "always") {

@@ -19,6 +19,7 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { findBrowser } from "./browser.ts";
 import { trackTempDir, trackTempProcess } from "./tempFiles.ts";
 
@@ -201,6 +202,7 @@ export async function runInPage(modulePath: string, body: string): Promise<unkno
   const entry = join(bundleDir, "entry.js");
   await Bun.write(entry, [
     `import Subject from ${JSON.stringify(modulePath)};`,
+    `import { unmetInPage } from ${JSON.stringify(fileURLToPath(new URL("./observables.ts", import.meta.url)))};`,
     `globalThis.__lld_run = async () => {`,
     body,
     `};`,

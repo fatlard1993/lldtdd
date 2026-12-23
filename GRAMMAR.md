@@ -310,7 +310,29 @@ the steps, and an expression is read there too.
 `wait 40ms` is a step. It and the timed outcomes run on a held clock, so ten minutes cost nothing and a millisecond
 counts. A step that awaits a real `setTimeout` would never finish on one: use `wait`.
 
-An outcome close to these but not one of them (`n is gonne`) stays pending, and so does one in a `**browser:**` group.
+An outcome close to these but not one of them (`n is gonne`) stays pending.
+
+Where something is needs real layout, so these work only in a [`**browser:** true`](#claims-that-need-a-real-browser)
+group, and stay pending in any other:
+
+| Outcome | Holds when |
+|---|---|
+| `n is below b`, `above`, `left of`, `right of` | all of it is past that edge of `b`, however far |
+| `n is just below b`, and the same for the others | it is past that edge, and within 16px of `b` in both directions |
+| `n is clear of b` | the two don't overlap |
+| `n is on screen` | none of it is outside the window |
+
+```markdown
+- open({ anchor }) hangs it under the button
+  - new Subject({ autoOpen: false }) captures p then document.body.appendChild(document.createElement("button")) captures b
+    then p.open({ anchor: b }) -> p is just below b
+```
+
+`b` is a component, an element or a `DOMRect`; `new DOMRect(40, 40)` is a point. Positions are read once the page's
+animations end. Something hidden is nowhere, so asking where it is fails.
+
+A browser group can use `is there`, `is gone`, `is open`, `is closed` and `announces` too. Its clock is the real one: a
+`wait` takes that long, and a timed outcome stays pending.
 
 ### Vocabulary comes from the claim above
 

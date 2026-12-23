@@ -2,6 +2,7 @@
 //
 //   -> n is gone                      -> kept stays && going leaves after 30ms
 //   -> p opens after 200ms            -> calls[0] === n && n is gone
+//   -> n is just below button         -> p is on screen          (where something is needs a browser group)
 //
 // None of these is JavaScript, so a part that is one can't be mistaken for an expression, or the reverse.
 
@@ -16,6 +17,8 @@ const NOW = new RegExp(`^(${NAME}) is (there|gone|open|closed)$`);
 const ANNOUNCES = new RegExp(`^(${NAME}) announces (assertively|politely)$`);
 const STAYS = new RegExp(`^(${NAME}) stays(?: (open|closed))?$`);
 const BECOMES = new RegExp(`^(${NAME}) (leaves|opens|closes)(?: after ${TIME})?$`);
+const ON_SCREEN = new RegExp(`^(${NAME}) is on screen$`);
+const PLACED = new RegExp(`^(${NAME}) is (?:(just )?(above|below|left of|right of)|(clear of)) (${NAME})$`);
 const WAIT = new RegExp(`^wait ${TIME}$`);
 
 const BECOMING: Record<string, State> = { leaves: "gone", opens: "open", closes: "closed" };
@@ -25,13 +28,24 @@ const NEARLY = new RegExp(`${NAME}\\s+(?:is|stays|leaves|opens|closes|announces)
 
 const toMs = (amount: string, unit: string): number => Number(amount) * (unit === "s" ? 1000 : 1);
 
-/** One observation, as the source text of a check for the runtime's `unmet`, or null. */
-function check(part: string): { code: string; timed: boolean } | null {
+interface Check { code: string; timed?: boolean; placed?: boolean }
+
+/** One observation, as the source text of an `ObservedCheck`, or null. */
+function check(part: string): Check | null {
   const emit = (name: string, state: State, when?: string | number) => ({
     code: `{ of: ${name}, name: ${JSON.stringify(name)}, state: ${JSON.stringify(state)}${when === undefined ? "" : `, when: ${JSON.stringify(when)}`} }`,
     timed: when !== undefined,
   });
 
+  const place = (name: string, placed: string): Check => ({ code: `{ of: ${name}, name: ${JSON.stringify(name)}, placed: { ${placed} } }`, placed: true });
+
+  const onScreen = part.match(ON_SCREEN);
+  if (onScreen) return place(onScreen[1], `where: "on screen"`);
+  const placed = part.match(PLACED);
+  if (placed) {
+    const [, name, just, side, clear, to] = placed;
+    return place(name, `where: ${JSON.stringify(side ?? clear)}, ${side ? `just: ${Boolean(just)}, ` : ""}to: ${to}, toName: ${JSON.stringify(to)}`);
+  }
   const now = part.match(NOW);
   if (now) return emit(now[1], now[2] as State);
   const announces = part.match(ANNOUNCES);
@@ -63,14 +77,22 @@ const withoutStrings = (code: string): string => code.replace(/(["'`])(?:\\.|(?!
 /**
  * The test body for a scenario that observes or waits: null when it does neither, and "unreadable" when it
  * nearly does, which has to stay pending rather than reach the generated file as broken code.
+ *
+ * `page` is the module to load in a real browser, for a group that asked for one.
  */
-export function observedScenario(steps: ScenarioStep[], outcome: string, bind: (code: string) => string): string | "unreadable" | null {
+export function observedScenario(
+  steps: ScenarioStep[], outcome: string, bind: (code: string) => string, page?: string,
+): string | "unreadable" | null {
   const parts = conjuncts(outcome).map(part => ({ part, check: check(part) }));
   const waits = steps.some(step => WAIT.test(step.expression));
   const observes = parts.some(part => part.check);
 
   if (parts.some(({ part, check }) => !check && NEARLY.test(withoutStrings(part)))) return "unreadable";
   if (!waits && !observes) return null;
+
+  if (page) return parts.some(part => part.check?.timed) ? "unreadable" : inPage(steps, parts, page);
+  // Without layout every box is empty at the corner, and one empty box is below another
+  if (parts.some(part => part.check?.placed)) return "unreadable";
 
   const clocked = waits || parts.some(part => part.check?.timed);
   // Under a held clock a real wait never ends
@@ -90,4 +112,19 @@ export function observedScenario(steps: ScenarioStep[], outcome: string, bind: (
     ...(checks.length ? [`expect(await unmet([${checks.join(", ")}]${clocked ? ", _clock" : ""})).toEqual([]);`] : []),
   ];
   return (clocked ? [`await withClock(async _clock => {`, ...body, `});`] : body).join("\n");
+}
+
+/** The same, run in a page, where a wait is a real one. */
+function inPage(steps: ScenarioStep[], parts: Array<{ part: string; check: Check | null }>, page: string): string {
+  const body = [
+    ...steps.map(({ expression, captures }) => {
+      const wait = expression.match(WAIT);
+      if (wait) return `await new Promise(resolve => setTimeout(resolve, ${toMs(wait[1], wait[2])}));`;
+      return captures ? `const ${captures} = ${expression};` : `${expression};`;
+    }),
+    `const _unmet = [];`,
+    ...parts.filter(part => !part.check).map(({ part }) => `if ((${part}) !== true) _unmet.push(${JSON.stringify(`not true: ${part}`)});`),
+    `return [..._unmet, ...await unmetInPage([${parts.flatMap(part => part.check?.code ?? []).join(", ")}])];`,
+  ].join("\n");
+  return `const _page = await inBrowser(${JSON.stringify(page)}, ${JSON.stringify(body)});\nexpect(_page).toEqual([]);`;
 }
