@@ -87,6 +87,11 @@ describe("what it leaves alone", () => {
   ];
   for (const [why, check] of pending) it(`pending: ${why}`, () => expect(translated(check)).toBeNull());
 
+  it("pending: anything in a browser group on a machine without one, which happy-dom would answer wrongly", () => {
+    const scenario = parse("# B\n\n> ./b.ts\n\n## G\n\n- new Subject() captures b -> b.elem.offsetHeight === 0\n", "/tmp/b.lld.md").groups[0].assertions[0];
+    expect(tryDeterministic(scenario, { browserMissing: true, modulePath: "/tmp/b.ts" })).toBeNull();
+    expect(tryDeterministic(scenario, { modulePath: "/tmp/b.ts" })).not.toBeNull();
+  });
   it("pending: an observation in a browser group", () =>
     expect(translated("new Subject() captures b -> b is gone", true)).toBeNull());
 });

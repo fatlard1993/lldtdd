@@ -125,7 +125,7 @@ const FULL_RETURNS_N = /\b(?:returns?|fires?|calls?)\s+(?:exactly\s+)?(\d+|once|
 
 export function tryDeterministic(
   assertion: RawAssertion,
-  ctx?: { browser?: boolean; modulePath?: string }
+  ctx?: { browser?: boolean; browserMissing?: boolean; modulePath?: string }
 ): TestCase | null {
   const outcome = assertion.outcome?.trim();
 
@@ -139,6 +139,8 @@ export function tryDeterministic(
   // `Subject` is how the document names the module's default export; it becomes the constructor the
   // generated file already binds.
   if (assertion.scenario && outcome) {
+    if (ctx?.browserMissing) return null;
+
     const observed = observedScenario(assertion.scenario, outcome, bindSubject);
     // The page a browser claim runs in has no runtime to ask, so an observation there stays pending
     if (observed === "unreadable" || (observed !== null && ctx?.browser)) return null;

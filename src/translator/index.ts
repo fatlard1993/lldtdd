@@ -33,6 +33,8 @@ interface TranslateContext {
    *  marked for the browser on a machine without one must stay pending, not quietly run under
    *  happy-dom and report a layout measurement of zero as an answer. */
   browser?: boolean;
+  /** It asked for one and there is none. */
+  browserMissing?: boolean;
   /** Absolute path of the module under test, for the browser path to bundle. */
   modulePath?: string;
 }
@@ -255,6 +257,7 @@ async function translateGroup(
     groupMethod: group.method,
     astFacts: astFacts ?? undefined,
     browser: group.browser === true && await hasBrowser(),
+    browserMissing: group.browser === true && !(await hasBrowser()),
     modulePath,
   };
 
