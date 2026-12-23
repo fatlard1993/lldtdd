@@ -104,6 +104,7 @@ describe("runMutations -- outcome classification", () => {
    *
    * Run out-of-process because that is the only place a signal means anything. The runner never
    * resolves, which parks the pass with a mutant on disk -- exactly the window `finally` misses.
+   * Its timer stands in for the suite a real runner waits on: with nothing pending, Bun 1.5 exits.
    */
   it("removes the mutant when the process is interrupted mid-run", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lldtdd-sig-"));
@@ -113,7 +114,7 @@ describe("runMutations -- outcome classification", () => {
     const driver = join(dir, "driver.ts");
     await writeFile(driver, [
       `import { runMutations } from ${JSON.stringify(new URL("./mutate.ts", import.meta.url).pathname)};`,
-      `await runMutations(${JSON.stringify(mod)}, () => new Promise(() => {}));`,
+      `await runMutations(${JSON.stringify(mod)}, () => new Promise(() => { setInterval(() => {}, 1000); }));`,
     ].join("\n"));
 
     const orphans = async () => (await readdir(dir)).filter(f => f.startsWith(".lldtdd-mut-"));
