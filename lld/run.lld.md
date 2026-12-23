@@ -48,6 +48,9 @@ information is close to nothing. `src/run.ts` is still covered by the claims the
 - the failure is counted, not just signalled -- a caller can see how much came out false without parsing the output
   - runDocument("lld/fixtures/failing.lld.md") captures r → r.failed === 1
 
+- the same check under two claims is two verdicts; when it is false both claims fail, and the claims beside them keep their own results
+  - runDocument("lld/fixtures/repeated.lld.md") captures r → r.failed === 4 && r.passed === 1
+
 ## Mutation testing runs automatically after a passing suite
 
 **method:** `runDocumentWithMutations`

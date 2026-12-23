@@ -1,6 +1,11 @@
 import { describe, it, expect } from "bun:test";
 import { existsSync } from "fs";
-import { RUNTIME_MODULE_PATH, RUNTIME_EXPORTS, hasDirectTest } from "./bunRunner.ts";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RUNTIME_MODULE_PATH, RUNTIME_EXPORTS, hasDirectTest, runSuite } from "./bunRunner.ts";
+import { parse } from "./parser.ts";
+import { translate } from "./translator/index.ts";
 import type { TestCase } from "./types.ts";
 
 /**
@@ -237,5 +242,22 @@ describe("spy supplied by the claim rather than by setup", () => {
     // `spy:` is a key, not a value. Treating it as the handler would declare a mock nothing uses
     // and rewrite the caller's own field name.
     expect(hasDirectTest(spyCase([{ __expr: `{ spy: 1 }` }]), false)).toBe(false);
+  });
+});
+
+describe("one check under two claims", () => {
+  it("fails both when it fails, and leaves the rest of the suite its results", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "lldtdd-twice-"));
+    try {
+      const mod = join(dir, "m.ts");
+      await writeFile(mod, "export default class { n = 1; }\n");
+      const check = "  - new Subject() captures s -> s.n === 2";
+      const doc = parse(`# M\n\n> ./m.ts\n\n## G\n\n- one claim\n${check}\n- another claim\n${check}\n- a third\n  - new Subject() captures s -> s.n === 1\n`, join(dir, "m.lld.md"));
+      const result = await runSuite(await translate(doc));
+      expect(result.crashed).toBeFalsy();
+      expect(result.cases.map(c => c.perspectives?.[0].status)).toEqual(["fail", "fail", "pass"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

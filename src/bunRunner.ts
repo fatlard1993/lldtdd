@@ -914,6 +914,8 @@ function parseOutput(suite: TestSuite, output: string, duration: number, exitCod
 
   const lines = output.split("\n");
   const unmatchedFailures: string[] = [];
+  // Counted apart from the set: two claims may carry the same check, and both fail
+  let attributed = 0;
   let prevFail = -1;
   for (let i = 0; i < lines.length; i++) {
     const fail = lines[i].trim().match(/^\(fail\)\s+(.+?)(?:\s+\[\d+(?:\.\d+)?m?s\])?$/);
@@ -922,6 +924,7 @@ function parseOutput(suite: TestSuite, output: string, duration: number, exitCod
     const match = knownDescriptions.find(d => name === d || name.endsWith(` > ${d}`));
     if (!match) { unmatchedFailures.push(name); prevFail = i; continue; }
     failed.add(match);
+    attributed++;
     // bun prints a failure's detail *above* its (fail) line, so the block runs from just after the
     // previous failure up to this one. Scan that window forward, drop the noise, keep the message,
     // cap it -- the reporter shows the expected/received, not a trace.
@@ -946,7 +949,7 @@ function parseOutput(suite: TestSuite, output: string, duration: number, exitCod
   const reportedPassMatch = output.match(/^\s*(\d+)\s+pass\b/m);
   const reportedPass = reportedPassMatch ? parseInt(reportedPassMatch[1], 10) : null;
   if (unmatchedFailures.length > 0) return crashAll();
-  if (reportedFail !== null && reportedFail > failed.size) return crashAll();
+  if (reportedFail !== null && reportedFail > attributed) return crashAll();
   if (exitCode !== 0 && failed.size === 0 && (reportedFail === null || reportedFail === 0)) {
     return crashAll(crashReason() ?? `bun test exited ${exitCode} with no attributable failure`);
   }
