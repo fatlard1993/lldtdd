@@ -68,7 +68,7 @@ export async function closeSharedSession(): Promise<void> {
  *  process is killed on exit through the same registry that reaps scratch files, because a stranded
  *  headless Chrome holding a profile directory is exactly the kind of litter this tool must not
  *  leave behind. */
-async function session(): Promise<Session | null> {
+export async function session(): Promise<Session | null> {
   shared ??= (async () => {
     const bin = await findBrowser();
     if (!bin) return null;
@@ -284,19 +284,22 @@ export async function runInPage(modulePath: string, body: string): Promise<unkno
 
 // ── entry ─────────────────────────────────────────────────────────────
 
-const questions = createInterface({ input: process.stdin });
+// Only when spawned: site/screenshots.ts imports `session` for its browser, and has no questions to ask.
+if (import.meta.main) {
+  const questions = createInterface({ input: process.stdin });
 
-// Once stdin ends there is no one to answer, whatever a page is still doing: one stuck in a loop would
-// otherwise keep its browser running after the run is over. The browser goes down before its profile
-// directory is removed; the signal-path handler does both in one tick, which raced Chrome releasing its
-// files and left a profile behind. The exit handler stays as the backstop.
-questions.on("close", async () => {
-  await closeSharedSession();
-  process.exit(0);
-});
+  // Once stdin ends there is no one to answer, whatever a page is still doing: one stuck in a loop would
+  // otherwise keep its browser running after the run is over. The browser goes down before its profile
+  // directory is removed; the signal-path handler does both in one tick, which raced Chrome releasing its
+  // files and left a profile behind. The exit handler stays as the backstop.
+  questions.on("close", async () => {
+    await closeSharedSession();
+    process.exit(0);
+  });
 
-let turn = Promise.resolve();
-questions.on("line", line => { turn = turn.then(() => answer(line)); });
+  let turn = Promise.resolve();
+  questions.on("line", line => { turn = turn.then(() => answer(line)); });
+}
 
 async function answer(line: string): Promise<void> {
   try {

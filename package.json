@@ -62,6 +62,7 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "build:site": "bun site/build.ts",
+    "screenshots": "bun site/screenshots.ts",
     "prepack": "find src -name '.lldtdd-mut-*' -delete",
     "prepare": "bun run prepare:githooks",
     "prepare:githooks": "[ -n \"$CI\" ] && exit 0 || (git config --local core.hooksPath .githooks || echo 'Can not set git hooks')"
