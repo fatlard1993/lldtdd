@@ -61,6 +61,7 @@
     "dev": "bun run src/cli.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
+    "build:site": "bun site/build.ts",
     "prepack": "find src -name '.lldtdd-mut-*' -delete",
     "prepare": "bun run prepare:githooks",
     "prepare:githooks": "[ -n \"$CI\" ] && exit 0 || (git config --local core.hooksPath .githooks || echo 'Can not set git hooks')"
@@ -80,6 +81,7 @@
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
     "@types/bun": "latest",
+    "marked": "^18.2.0",
     "typescript": "^5.9.0"
   }
 }
