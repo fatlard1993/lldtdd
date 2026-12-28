@@ -1,0 +1,60 @@
+name: site
+
+# The docs site, at https://fatlard1993.github.io/lldtdd/. It shows what the examples print, so it is rebuilt when the
+# code that prints it changes too.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "*.md"
+      - docs/**
+      - examples/**
+      - site/**
+      - src/**
+      - package.json
+      - bun.lock
+      - .github/workflows/site.yml
+  workflow_dispatch:
+
+# Building runs the documents in examples/, which is running code. This workflow never runs for a pull request, and the
+# job that builds can still only read: the one that can publish runs nothing from the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run build:site --pages https://fatlard1993.github.io/lldtdd/
+
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: site/build
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
