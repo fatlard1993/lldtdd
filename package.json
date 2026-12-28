@@ -50,6 +50,7 @@
     "!src/__snapshots__",
     "!src/**/.lldtdd-mut-*",
     "examples",
+    "docs/*.md",
     "README.md",
     "SECURITY.md",
     "GRAMMAR.md",

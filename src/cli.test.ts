@@ -5,7 +5,7 @@ import { join } from "path";
 
 /**
  * The CLI is a program, and these test it as one: every case spawns `bun src/cli.ts ...` and
- * asserts on what the calling shell would see, because the exit-code contract the README promises
+ * asserts on what the calling shell would see, because the exit-code contract the docs promise
  * is a property of the process, not of any function an in-process test could call. `lld/cli.lld.md`
  * states the same contract as claims and checks it through the tool itself; these cover it from
  * the other side, plus the parts a document cannot easily reach -- stderr wording, and behavior
