@@ -199,6 +199,7 @@ ${Object.entries(tags).map(([property, content]) => `<meta property="${property}
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
+<script src="https://fatlard1993.github.io/bar.js"></script>
 </head>
 <body>
 <header>
@@ -212,6 +213,7 @@ ${navigation(page, pages)}
 <main>
 ${page.html}</main>
 </div>
+<footer><a href="https://fatlard1993.github.io/">More from fatlard1993</a></footer>
 </body>
 </html>
 `;

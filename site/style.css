@@ -62,6 +62,9 @@ main {
   overflow-wrap: break-word;
 }
 
+footer { padding: 16px; border-top: 1px solid var(--line); text-align: center; }
+footer a { color: var(--quiet); }
+
 h1, h2, h3 { line-height: 1.25; }
 h1, h2 { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 h2 { margin-top: 2em; }
