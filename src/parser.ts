@@ -5,6 +5,8 @@ import { isContained } from "./pathContainment.ts";
 
 const ARROW = "→";
 const REPEAT_PREFIX = /^(\d+)\s*[×x]\s*/i;
+/** `x.y(...)`, `await x.y(...)` or `await new X(...)` at the start of a condition. */
+export const CALL_ON_SOMETHING = /^(?:await\s+new\s+\w|(?:await\s+)?[A-Za-z_$][\w$]*(?:\.[\w$]+)+\()/;
 // One step of a capture chain: a call expression, `captures <name>`, then either a joiner
 // (`and`/`then`) or the end of the condition.
 //
@@ -321,13 +323,13 @@ function parseAssertion(text: string): RawAssertion {
     const conditionRaw = body.slice(0, arrowIdx).trim();
     const outcome = body.slice(arrowIdx + ARROW.length).trim();
 
-    // A scenario: construct something, act on it, then assert. Keyed on the leading `new`, which is
-    // both how every such claim naturally starts and a token the call-chain grammar below can never
-    // produce -- so the two forms cannot be confused and adding this one cannot change how an
-    // existing document parses.
-    if (/^new\s+\w/.test(conditionRaw)) {
+    // A scenario: construct something, act on it, then assert. Keyed on how it starts: with `new`, or
+    // with a call on something (`Subject.open(...)`, `await _Companion.start()`). The call-chain grammar
+    // below reads neither, so the two forms cannot be confused. The second also has to capture something,
+    // because its outcome is an expression over the captures.
+    if (/^new\s+\w/.test(conditionRaw) || CALL_ON_SOMETHING.test(conditionRaw)) {
       const scenario = parseScenario(conditionRaw);
-      if (scenario) return { raw: text, condition: conditionRaw, outcome, repeat, scenario };
+      if (scenario && (conditionRaw.startsWith("new") || scenario.some(step => step.captures))) return { raw: text, condition: conditionRaw, outcome, repeat, scenario };
     }
 
     // Capture chain of any length (one call, two, or more)

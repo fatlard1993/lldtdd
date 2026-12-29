@@ -76,9 +76,9 @@ export interface RawAssertion {
    *
    *  Some design decisions are only observable as a sequence: construct, render, assign an option,
    *  look at what changed. Those cannot be derived -- what they describe is intent, and intent is not
-   *  in the source -- so the author states them, and this is where they live. A scenario is written on
-   *  one line and begins with a construction, which is what distinguishes it from the call chain
-   *  above and means neither form can be mistaken for the other. */
+   *  in the source -- so the author states them, and this is where they live. A scenario
+   *  begins with a construction or a call on something, which is what distinguishes it from the call
+   *  chain above and means neither form can be mistaken for the other. */
   scenario?: ScenarioStep[];
   perspectives?: RawAssertion[];  // indented sub-questions that verify this assertion
 }

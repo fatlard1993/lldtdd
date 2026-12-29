@@ -303,6 +303,15 @@ before a drag can dismiss it. A concrete perspective simply says so:
   - new Subject({ appendTo: document.body }) captures s then s.show() then ... -> ...
 ```
 
+A scenario starts with `new`, or with a call made on something: `Subject.open(...)`, `await _Companion.start()`,
+`Object.assign(...)`. Started that way it has to capture something for the outcome to read. In a scenario `Subject.name`
+is one of the module's exports and `Subject` alone is its default export.
+
+```markdown
+- a sheet opened by the helper is the one on top
+  - Subject.open({ title: "Sort by" }) captures s then s.elem.matches(":modal") captures onTop -> onTop === true
+```
+
 That is why "this claim needs a starting-state mechanism" is usually wrong. It is true of the pattern
 path and false of the perspective path.
 

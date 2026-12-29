@@ -1,4 +1,5 @@
 import type { RawAssertion, TestCase, ActionStep, AssertionStep } from "../types.ts";
+import { CALL_ON_SOMETHING } from "../parser.ts";
 import { observedScenario } from "./observed.ts";
 
 // ── Value patterns ────────────────────────────────────────────────────
@@ -236,6 +237,9 @@ export function tryDeterministic(
   }
 
   // ── Outcome-based patterns ──────────────────────────────────────────
+
+  // The claim names its own call and it isn't one this can make, so the group's method is no stand-in for it
+  if (!assertion.callMethod && (CALL_ON_SOMETHING.test(assertion.condition ?? "") || /^await\s/.test(assertion.condition ?? ""))) return null;
 
   // Every step has to be a call this can make. Leaving one out would check a shorter sequence than the claim's.
   if (assertion.extraCalls?.some(step => !step.method)) return null;

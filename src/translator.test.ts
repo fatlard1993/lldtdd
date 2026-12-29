@@ -312,3 +312,35 @@ describe("translate -- a claim is read to its end or not at all", () => {
     expect((await read("f(1) captures r -> r === 1 && (r === 2)")).assertion.code).toContain("(r === 2)");
   });
 });
+
+/** A chain's calls are named by the module's own exports. One made on something had no reading, and in a group
+ *  with a `**method:**` that method was run in its place. */
+describe("translate -- a scenario that starts with a call on something", () => {
+  const read = async (claim: string) => {
+    const { docPath } = await moduleWithDoc(
+      "export function add(a: number, b: number): number { return a + b; }\nexport function list(): number[] { return [1, 1]; }",
+      `# S\n> subject.ts\n\n## G\n**method:** \`list\`\n\n- ${claim}\n`
+    );
+    return (await translate(await parseFile(docPath))).groups[0].cases[0];
+  };
+
+  it.each([
+    ["Subject.add(1, 2) captures r -> r === 3", "const r = Subject.add(1, 2);"],
+    ["await Subject.add(1, 2) captures r then r.toFixed(1) captures s -> s === \"3.0\"", "const r = await Subject.add(1, 2);"],
+    ["Object.assign({}, { a: 1 }) captures o then Subject.add(o.a, 2) captures r -> r === 3", "const o = Object.assign({}, { a: 1 });"],
+    ["await new Subject() captures s -> s.ok", "const s = await new _SubjectCtor();"],
+  ])("runs `%s` as written", async (claim, first) => {
+    const tc = await read(claim);
+    expect(tc.source).toBe("deterministic");
+    expect(tc.assertion.code!.split("\n")[0]).toBe(first);
+  });
+
+  it("stays pending when it captures nothing, rather than running the group's method", async () => {
+    expect((await read("Subject.add(1, 2) -> 3")).source).toBe("pending");
+    expect((await read("await add(1, 2) captures r -> r.length === 2")).source).toBe("pending");
+  });
+
+  it("is not prose that begins with a dotted name", async () => {
+    expect((await read("config.json is missing -> `Error`")).assertion.type).toBe("throws");
+  });
+});
