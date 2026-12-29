@@ -4,7 +4,7 @@ import { resolve, dirname, relative, isAbsolute } from "path";
 import { getModuleExports, type ExecutionOptions } from "./inference.ts";
 import { translate } from "./translator/index.ts";
 import { matchIsGeneralizing } from "./ast/index.ts";
-import { parseFile } from "./parser.ts";
+import { parseFile, joinWrapped } from "./parser.ts";
 
 export interface LintIssue {
   level: "error" | "warning";
@@ -448,7 +448,7 @@ export async function lintFile(filePath: string, opts: ExecutionOptions = {}): P
   const issues: LintIssue[] = [];
 
   const state: LintState = {
-    lines: raw.split("\n"),
+    lines: joinWrapped(raw.split("\n")),
     absPath: resolve(filePath),
     err:  (line, message) => issues.push({ level: "error",   line, message }),
     warn: (line, message) => issues.push({ level: "warning", line, message }),

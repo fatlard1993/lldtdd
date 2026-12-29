@@ -20,6 +20,52 @@ const REPEAT_PREFIX = /^(\d+)\s*[×x]\s*/i;
 // next call is emitted.
 const CHAIN_STEP = /^(.+?)\s+captures\s+(\w+)(?:\s+(?:and|then)\s+|$)/i;
 
+const HEADING = /^#{1,6}\s/;
+const FENCE = /^(?:```|~~~)/;
+const RULE = /^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
+/** A list marker the parser doesn't read. A claim's is `- `. */
+const STRAY_BULLET = /^(?:[*+•–]|-(?=\t))\s+\S/;
+const ANNOTATION = /^\*\*([\w-]+)(?::\*\*|\*\*:)\s*(.*)$/;
+
+const DOCUMENT_ANNOTATIONS = ["beforeall", "beforeeach", "mutate", "companion"];
+const GROUP_ANNOTATIONS = ["setup", "method", "module", "browser", "beforeeach", "beforeall", "mock-http"];
+
+/** The lowercased name of the annotation a line is written as, or null for prose that opens in bold.
+ *  A name there is none of counts when all it has is a backticked value, which is how a misspelled one looks. */
+function annotationName(line: string): string | null {
+  const m = line.match(ANNOTATION);
+  if (!m) return null;
+  const name = m[1].toLowerCase();
+  const known = DOCUMENT_ANNOTATIONS.includes(name) || GROUP_ANNOTATIONS.includes(name);
+  return known || /^`[^`]+`$/.test(m[2]) ? name : null;
+}
+
+/** Puts a bullet that wraps back on one line, leaving its other lines empty so every line keeps its number.
+ *
+ *  A bullet runs on until a blank line or the start of something else, indented or not, as it does in Markdown:
+ *  what a reader sees as one check is one check. The linter reads the same lines, so the two can't disagree
+ *  about where a claim ends. */
+export function joinWrapped(lines: string[]): string[] {
+  const joined = [...lines];
+  let inGroup = false;
+  let bullet = -1;
+
+  lines.forEach((line, i) => {
+    const text = line.trim();
+    if (text.startsWith("## ")) inGroup = true;
+    if (inGroup && text.startsWith("- ")) { bullet = i; return; }
+
+    const startsSomethingElse = !text || HEADING.test(text) || FENCE.test(text) || RULE.test(text)
+      || text.startsWith("<!--") || STRAY_BULLET.test(text) || annotationName(text) !== null;
+    if (startsSomethingElse) { bullet = -1; return; }
+    if (bullet < 0) return;
+
+    joined[bullet] = `${joined[bullet].trimEnd()} ${text}`;
+    joined[i] = "";
+  });
+  return joined;
+}
+
 export async function parseFile(filePath: string, root?: string): Promise<LLDDocument> {
   return parse(await readFile(filePath, "utf-8"), filePath, root);
 }
@@ -67,7 +113,7 @@ export function parse(content: string, sourcePath: string, root: string = proces
   // the file path normalized, content handed straight to parse (runContentAndCheck, suggestFile)
   // had every arrow claim silently demote to a bare invariant -- all pending, exit 0. The
   // substitution never spans a newline, so line numbers reported below still match the source.
-  const lines = content.replace(/ *-> */g, " → ").split("\n");
+  const lines = joinWrapped(content.replace(/ *-> */g, " → ").split("\n"));
 
   let title = "";
   let moduleRaw = "";

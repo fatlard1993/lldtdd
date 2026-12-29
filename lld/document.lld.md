@@ -31,6 +31,10 @@ A design document that can be mechanically verified. The format exists at two sc
 - normalizing the two spellings of the outcome separator is the parser's job, not the file reader's // when only the file-reading path normalized, content passed straight to `parse` kept its ASCII arrows, matched no outcome pattern, and demoted every claim to a bare invariant -- all pending, exit 0, on claims that were in fact false. The ASCII half of this cannot be claimed here: normalization rewrites the whole document, so an `->` inside a claim's own string argument is already a `→` by the time the claim runs. `src/run.test.ts` covers that side, where a string literal survives as written.
   - parse("# S\n> m.ts\n\n## G\n\n- double(2) → 4\n", "s.lld.md") captures r -> r.groups[0].assertions[0].outcome === "4"
 
+- a claim that wraps is one claim, and all of it is checked // the first line alone once passed for the whole: `r === 3` was checked, and the `&& r === 99` under it was not
+  - parse("# S\n> m.ts\n\n## G\n\n- the cache is cleared\n  on logout\n", "s.lld.md") captures r
+    -> r.groups[0].assertions[0].raw === "the cache is cleared on logout"
+
 ## Multi-step claims express sequential operations with captured intermediates
 **method:** `parse`
 

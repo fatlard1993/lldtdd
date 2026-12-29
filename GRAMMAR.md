@@ -31,6 +31,16 @@ Prose description of the module's purpose and the key design intent.
   - perspective question?   <- indented sub-question; derives a focused verification test
 ```
 
+A claim or a perspective may wrap. It runs on until a blank line or the start of something else (a bullet, a heading, an
+annotation, a code fence), and the lines are read as one, joined by a space. Indent the later lines, so a reader sees
+that they belong to it; an annotation has to stay on one line.
+
+```markdown
+- a sheet that was dismissed stays dismissed
+  - new Subject({ appendTo: document.body }) captures s then s.show() then s.hide()
+    -> s.isOpen === false && s.elem.isConnected === false
+```
+
 `**beforeAll:**` and `**beforeEach:**` can also appear at document scope, before any `## ` heading -- they become the default for every group that doesn't set its own. `**companion:**` (a base-class module for `styled()`/`configured()` factories, imported as `_Companion`) is document-scoped only, not overridable per group; see "Automatic derivation from module structure" below.
 
 `**mutate:** false` is also document-scoped, and opts the document out of the mutation pass:

@@ -131,6 +131,14 @@ describe("lintFile -- how a bare claim is anchored", () => {
     expect(r.issues.map(i => i.message).join("\n")).not.toContain("only from its wording");
   });
 
+  it("reads a claim that wraps whole, and names it by its first line", async () => {
+    const whole = await withModule(PLAIN, "- it is given a number\n  and doubles it\n  - run(2) captures r\n    -> r === 4\n- a doubling\n  -> 4\n");
+    expect(whole.issues).toEqual([]);
+
+    const weak = await withModule(PLAIN, "- run(2)\n  -> resolves\n");
+    expect(weak.issues.map(i => i.message).join("\n")).toContain("no-throw only");
+  });
+
   it("keeps both diagnostics as warnings, never errors", async () => {
     // These are judgement calls about how a document is written, not defects -- they must not fail
     // a build. `lldtdd lint` exits non-zero on errors only.

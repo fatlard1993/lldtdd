@@ -259,3 +259,36 @@ describe("module pointer containment", () => {
     expect(doc.module).toBe("/tmp/elsewhere/subject.ts");
   });
 });
+
+/** Every form below once lost its tail, or itself, in silence: the claim was checked without the line and passed. */
+describe("a check that wraps", () => {
+  const claims = (body: string) => parseDoc(`# T\n> src/a.ts\n\n## G\n\n${body}\n`).groups[0].assertions;
+
+  it("is one check, whether the wrapped line is indented or not", () => {
+    for (const wrapped of ["  && r === 99", "&& r === 99", "\t&& r === 99"]) {
+      expect(claims(`- add(1, 2) captures r -> r === 3\n${wrapped}`)[0].outcome).toBe("r === 3 && r === 99");
+    }
+  });
+
+  it("reads the same as it does on one line, wherever it breaks", () => {
+    const steps = ["- new Subject() captures t", "then t.open()", "->", "t.isOpen", "=== true"];
+    expect(claims(steps.join("\n    "))).toEqual(claims(steps.join(" ")));
+  });
+
+  it("wraps as a perspective too, and ends where the next bullet starts", () => {
+    const [first, second] = claims("- a claim\n  that wraps\n  - f() captures r\n    -> r === 1\n  - g()\n- another");
+    expect(first.raw).toBe("a claim that wraps");
+    expect(first.perspectives!.map(p => p.raw)).toEqual(["f() captures r → r === 1", "g()"]);
+    expect(second.raw).toBe("another");
+  });
+
+  it("keeps a wrapped comparison that looks like a quote", () => {
+    expect(claims("- f() captures r -> r.length\n  > 3")[0].outcome).toBe("r.length > 3");
+  });
+
+  it("ends at an annotation, a heading, a fence or a blank line", () => {
+    for (const next of ["**method:** `f`", "### Aside", "```\ncode\n```", "\nProse about it."]) {
+      expect(claims(`- f() -> 3\n${next}`)[0].outcome).toBe("3");
+    }
+  });
+});
