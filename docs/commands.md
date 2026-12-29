@@ -3,9 +3,9 @@
 Every command and flag, what makes a run fail, which commands run your code, and the environment variables.
 
 ```bash
-lldtdd run [-v|--verbose] [--no-mutate] [--fail-on-pending] [--fail-on-weak] [pattern]
+lldtdd run [-v|--verbose] [--no-mutate] [--fail-on-pending] [--fail-on-weak] [path...]
                                          Run assertions + drift + mutation (default: **/*.lld.md)
-lldtdd lint [--execute] [pattern]        Check LLD files for structure and style issues
+lldtdd lint [--execute] [path...]        Check LLD files for structure and style issues
 lldtdd suggest [--apply] [--execute] <file>
                                          Show (or apply) auto-inferred method decorations
 lldtdd drift <file.lld.md>               Detect structural changes that may invalidate claims
@@ -19,9 +19,11 @@ An unrecognized command exits 1, and so does an unrecognized flag. Every flag is
 
 ## Which files
 
-- With no pattern, `run` and `lint` take `**/*.lld.md`, skipping `node_modules/` and any `fixtures/` directory. Fixture documents exist to be run by something else, and some are broken on purpose.
+- With no path, `run` and `lint` take `**/*.lld.md`, skipping `node_modules/` and any `fixtures/` directory. Fixture documents exist to be run by something else, and some are broken on purpose.
 - A directory means everything under it: `lldtdd run docs` is `docs/**/*.lld.md`, with the same directories skipped.
 - A file you name is always taken, even one under `fixtures/`.
+- `run` and `lint` take any number of paths, globs among them, and exit by the worst of the documents they find: `lldtdd run lld/*.lld.md` reads the same files whether or not your shell expands it. A path that isn't there stops the command before anything runs.
+- `suggest`, `drift` and `mutate` take one document. A second is refused, not left out.
 
 ## run
 

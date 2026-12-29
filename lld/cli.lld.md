@@ -43,6 +43,18 @@ re-deciding it.
   - invokeCli("run", "lld/fixtures/passing.lld.md", "--no-mutate") captures r → r.exitCode === 0
 - a document with a false claim exits non-zero
   - invokeCli("run", "lld/fixtures/failing.lld.md", "--no-mutate") captures r → r.exitCode === 1
+- of several documents, one false claim anywhere fails the run // a shell glob names several, and an exit 0 for the first alone would pass the rest unread
+  - invokeCli("run", "lld/fixtures/passing.lld.md", "lld/fixtures/failing.lld.md", "--no-mutate") captures r → r.exitCode === 1
+
+## A command that takes one document refuses a second
+
+**method:** `invokeCli`
+
+`suggest`, `drift` and `mutate` report on one document, and `suggest --apply` writes to it. Leaving a
+second one out quietly would read as having covered it.
+
+- a second document is refused, not left out
+  - invokeCli("drift", "lld/fixtures/passing.lld.md", "lld/fixtures/failing.lld.md") captures r → r.exitCode === 1
 
 ## `--fail-on-pending` and `--fail-on-weak` are opt-in ratchets
 

@@ -15,7 +15,7 @@
 //   runtime.ts    helpers that generated test files import at *their* runtime, not ours
 
 import { resolve } from "path";
-import { existsSync } from "fs";
+import { existsSync, statSync } from "fs";
 import { execSync } from "child_process";
 import { parse, parseFile } from "./parser.ts";
 import { detectDrift, hasDriftBaseline } from "./drift.ts";
@@ -434,34 +434,58 @@ export async function runDocumentWithMutations(lldPath: string): Promise<RunOutc
   return runAndCheck(lldPath, process.cwd(), { silent: true, mutate: true });
 }
 
-/** File-based entry point: resolves glob/path and calls runDocs. */
+/** A path that isn't there: a typo to report as one, with no stack trace to offer. */
+export class NoSuchDocument extends Error {}
+
+/** The documents a user named -- files, directories and globs, in the order named, each once -- and the names
+ *  that matched none. With no name, every document under `cwd`.
+ *
+ *  A name that is a file is that file, whatever it looks like: a shell hands over `[id].lld.md` as it is
+ *  spelled, and reading that as a glob would match something else, or nothing. */
+export async function findDocuments(named: string[], cwd: string): Promise<{ files: string[]; empty: string[] }> {
+  const { glob, escape } = await import("glob");
+  const files = new Set<string>();
+  const empty: string[] = [];
+  const missing = named.filter(name => !/[*?{}[\]!]/.test(name) && !existsSync(resolve(cwd, name)));
+  if (missing.length > 0) throw new NoSuchDocument(`no such document: ${missing.join(", ")}`);
+
+  for (const name of named.length > 0 ? named : ["**/*.lld.md"]) {
+    const abs = resolve(cwd, name);
+    const stat = existsSync(abs) ? statSync(abs) : undefined;
+    // A bare directory means everything under it. Handed to the glob as it is, it would match itself, and
+    // reading it would die of EISDIR.
+    const pattern = stat ? `${escape(name).replace(/\/+$/, "")}/**/*.lld.md` : name;
+    const found = stat?.isFile() ? [abs]
+      : await glob(pattern, { cwd, absolute: true, ignore: DEFAULT_GLOB_IGNORE });
+    if (found.length === 0) empty.push(name);
+    for (const file of found) files.add(file);
+  }
+  return { files: [...files], empty: named.length > 0 ? empty : [] };
+}
+
+/** File-based entry point: finds the documents named, by path, directory or glob, and runs them all. */
 export async function runAndCheck(
-  pattern: string | undefined,
+  named: string | string[] | undefined,
   cwd: string,
   opts: { verbose?: boolean; silent?: boolean; mutate?: boolean; failOnPending?: boolean; failOnWeak?: boolean } = {}
 ): Promise<RunOutcome> {
-  const { glob: globFn } = await import("glob");
-  const isLiteralPath = pattern && !/[*?{}[\]!]/.test(pattern);
-  const lldFiles = isLiteralPath
-    ? [resolve(cwd, pattern)]
-    : await globFn(pattern ?? "**/*.lld.md", { cwd, absolute: true, ignore: DEFAULT_GLOB_IGNORE });
-
-  // A named path that isn't there is a mistake worth naming. Left to `parseFile` it surfaced as a
-  // raw ENOENT stack trace, which tells the user where the reader is rather than what they typed.
-  if (isLiteralPath && !existsSync(lldFiles[0])) {
-    throw new Error(`no such document: ${pattern}`);
-  }
+  const { files: lldFiles, empty } = await findDocuments([named ?? []].flat(), cwd);
 
   // An empty glob is not an error -- a repo may simply have no documents yet -- but it must say so.
   // Reporting nothing at all and exiting 0 reads as "everything passed".
   if (lldFiles.length === 0) {
-    if (!opts.silent) console.log("No .lld.md files found.");
+    if (!opts.silent) console.log(noneFound(empty));
     return { passed: 0, failed: 0, pending: 0, indirect: 0, shallow: 0, survivingMutations: 0, erroredMutations: 0, hadDrift: false, exitCode: 0 };
   }
+
+  if (!opts.silent && empty.length > 0) console.log(noneFound(empty));
 
   const items = await Promise.all(lldFiles.map(async f => ({ doc: await parseFile(f, cwd), lldFile: f })));
   return runDocs(items, cwd, opts);
 }
+
+export const noneFound = (named: string[]): string =>
+  named.length > 0 ? `No .lld.md files found: ${named.join(", ")}` : "No .lld.md files found.";
 
 /** Content-based entry point: parses LLD content in-memory, no file required. */
 export async function runContentAndCheck(

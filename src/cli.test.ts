@@ -156,6 +156,72 @@ describe("run", () => {
   }, 120_000);
 });
 
+/** Only the first document named used to be read, so a false one after it exited 0. A shell glob names several. */
+describe("several documents", () => {
+  const PASSING = "lld/fixtures/passing.lld.md";
+  const FAILING = "lld/fixtures/failing.lld.md";
+
+  it("run runs every one and exits by the worst, in either order", async () => {
+    const dir = await workspace();
+    for (const named of [[PASSING, FAILING], [FAILING, PASSING]]) {
+      const r = cli(dir, "run", ...named, "--no-mutate");
+      expect(r.exitCode).toBe(1);
+      expect(r.stdout).toContain("Total:");
+    }
+  }, 120_000);
+
+  it("run takes a directory beside a file, and a document named twice once", async () => {
+    const dir = await workspaceWithDocs();
+    const r = cli(dir, "run", "docs", PASSING, "docs/clean.lld.md", "--no-mutate");
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.match(/ passed, /g)).toHaveLength(3); // two documents and the total
+  }, 120_000);
+
+  it("run names each one that isn't there, and runs nothing", async () => {
+    const dir = await workspace();
+    const r = cli(dir, "run", PASSING, "nope.lld.md", "--no-mutate");
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr).toBe("lldtdd: no such document: nope.lld.md\n");
+    expect(r.stdout).toBe("");
+  });
+
+  it("says which of them matched nothing", async () => {
+    const dir = await workspaceWithDocs();
+    await mkdir(join(dir, "empty"));
+    for (const command of ["run", "lint"]) {
+      expect(cli(dir, command, "docs", "empty").stdout).toContain("No .lld.md files found: empty");
+    }
+  }, 120_000);
+
+  it("skips fixtures/ in a directory named, even when it is the directory", async () => {
+    const dir = await workspace();
+    expect(cli(dir, "run", "lld/fixtures").stdout).toContain("No .lld.md files found: lld/fixtures");
+  });
+
+  it("reads a file whose name looks like a glob", async () => {
+    const dir = await workspaceWithDocs();
+    await writeFile(join(dir, "docs", "[id].lld.md"), "# S\n> ./subject.ts\n\n## D\n**method:** `double`\n\n- double(2) → 5\n");
+    expect(cli(dir, "run", "docs/clean.lld.md", "docs/[id].lld.md", "--no-mutate").exitCode).toBe(1);
+  }, 120_000);
+
+  it("lint reads every one", async () => {
+    const dir = await workspaceWithDocs();
+    await writeFile(join(dir, "docs", "broken.lld.md"), "## No title\n\n- a claim\n");
+    const r = cli(dir, "lint", "docs/clean.lld.md", "docs/broken.lld.md");
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).toContain("across 2 files");
+  }, 30_000);
+
+  it("suggest, drift and mutate refuse a second instead of leaving it out", async () => {
+    const dir = await workspace();
+    for (const command of ["suggest", "drift", "mutate"]) {
+      const r = cli(dir, command, PASSING, FAILING);
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain(`${command} takes one document`);
+    }
+  }, 30_000);
+});
+
 describe("single-document commands", () => {
   it("refuse a directory argument cleanly instead of reading it", async () => {
     const dir = await workspace();

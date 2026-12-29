@@ -13,23 +13,24 @@ import { detectDrift, hasDriftBaseline } from "./drift.ts";
 import { runMutations, summarizeMutations } from "./mutate.ts";
 import { translate } from "./translator/index.ts";
 import { runSuite } from "./bunRunner.ts";
-import { runAndCheck, DEFAULT_GLOB_IGNORE } from "./run.ts";
-import { glob } from "glob";
+import { runAndCheck, findDocuments, noneFound, NoSuchDocument } from "./run.ts";
 
 const [, , command, ...args] = process.argv;
 export const HELP = `
 lldtdd -- runnable Low Level Design docs: design documents whose claims execute as tests
 
 Commands:
-  run [-v] [--no-mutate] [--fail-on-pending] [--fail-on-weak] [pattern]
+  run [-v] [--no-mutate] [--fail-on-pending] [--fail-on-weak] [path...]
                             Run assertions, drift check, and mutation testing (default: **/*.lld.md)
-  lint [--execute] [pattern]
+  lint [--execute] [path...]
                             Check LLD files for structure and style issues
   suggest [--apply] [--execute] <file>
                             Show (or apply) auto-inferred method decorations
   drift <file.lld.md>       Detect structural changes since HEAD that may invalidate claims
   mutate <file.lld.md>      Find claims that don't catch real implementation mutations
   help                      Show this message
+
+A path is a document, a directory or a glob. run and lint take any number; the others take one document.
 
 Flags:
   -v, --verbose             Show derived test for each assertion (source, call, assertion type)
@@ -58,24 +59,20 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-/** Resolves a document path the user named, failing cleanly if it isn't there. */
-function resolveDocArg(filePath: string | undefined, usage: string): string {
+/** The arguments that aren't flags. */
+const named = args.filter(a => !a.startsWith("-"));
+
+/** The one document a command was given, failing cleanly if it isn't there or isn't one. These commands
+ *  report on, or write to, a single document; a second one named is refused, because leaving it out would
+ *  read as having covered it. */
+function resolveDocArg(usage: string): string {
+  const [filePath, ...more] = named;
   if (!filePath) fail(`usage: ${usage}`);
+  if (more.length > 0) fail(`${command} takes one document, and was given ${named.length}: ${named.join(", ")}`);
   const abs = resolve(process.cwd(), filePath);
   if (!existsSync(abs)) fail(`no such document: ${filePath}`);
   if (statSync(abs).isDirectory()) fail(`expected a document, got a directory: ${filePath}`);
   return abs;
-}
-
-/** A bare directory named where a document or glob was expected means "everything under it".
- *  Without the expansion the glob matches the directory itself and the reader dies of EISDIR,
- *  which names this tool's file handling instead of what the user meant -- and what they meant
- *  is unambiguous. */
-function expandDirPattern(pattern: string, cwd: string): string {
-  const abs = resolve(cwd, pattern);
-  return existsSync(abs) && statSync(abs).isDirectory()
-    ? `${pattern.replace(/\/+$/, "")}/**/*.lld.md`
-    : pattern;
 }
 
 /** Runs this CLI as a subprocess and reports what the calling shell would see.
@@ -109,14 +106,7 @@ async function main() {
       const mutate = !args.includes("--no-mutate");
       const failOnPending = args.includes("--fail-on-pending");
       const failOnWeak = args.includes("--fail-on-weak");
-      const named = args.find(a => !a.startsWith("-"));
-      // A named-but-absent path is a typo, not a crash: report it the way the other commands do
-      // rather than letting it reach the generic handler and pick up a debug-trace hint.
-      if (named && !/[*?{}[\]!]/.test(named) && !existsSync(resolve(cwd, named))) {
-        fail(`no such document: ${named}`);
-      }
-      const pattern = named ? expandDirPattern(named, cwd) : undefined;
-      const result = await runAndCheck(pattern, cwd, { verbose, mutate, failOnPending, failOnWeak });
+      const result = await runAndCheck(named, cwd, { verbose, mutate, failOnPending, failOnWeak });
       process.exit(result.exitCode);
       break;
     }
@@ -124,24 +114,9 @@ async function main() {
     case "lint": {
       rejectUnknownFlags(["--execute"]);
       const execute = args.includes("--execute");
-      const named = args.find(a => !a.startsWith("-"));
-      // Same reasoning as `run` above: a named path that isn't there is a typo, and "no files
-      // found" plus exit 0 is what a clean sweep also looks like.
-      if (named && !/[*?{}[\]!]/.test(named) && !existsSync(resolve(cwd, named))) {
-        fail(`no such document: ${named}`);
-      }
-      const pattern = named ? expandDirPattern(named, cwd) : "**/*.lld.md";
-      // A literal file path skips the glob so the sweep's exclusions cannot veto it: naming
-      // `lld/fixtures/x.lld.md` explicitly must lint that file, the same contract `run` keeps.
-      const isLiteralFile = !/[*?{}[\]!]/.test(pattern) && existsSync(resolve(cwd, pattern));
-      const files = isLiteralFile
-        ? [resolve(cwd, pattern)]
-        : await glob(pattern, { cwd, absolute: true, ignore: DEFAULT_GLOB_IGNORE });
-
-      if (files.length === 0) {
-        console.log("No .lld.md files found.");
-        break;
-      }
+      const { files, empty } = await findDocuments(named, cwd);
+      if (files.length === 0 || empty.length > 0) console.log(noneFound(empty));
+      if (files.length === 0) break;
 
       let totalErrors = 0;
       let totalWarnings = 0;
@@ -175,8 +150,7 @@ async function main() {
       rejectUnknownFlags(["--apply", "--execute"]);
       const apply = args.includes("--apply");
       const execute = args.includes("--execute");
-      const filePath = args.find(a => !a.startsWith("-"));
-      const absFile = resolveDocArg(filePath, "lldtdd suggest [--apply] [--execute] <file.lld.md>");
+      const absFile = resolveDocArg("lldtdd suggest [--apply] [--execute] <file.lld.md>");
       const result = await suggestFile(absFile, { execute });
 
       if (!result.moduleExists) {
@@ -206,7 +180,7 @@ async function main() {
 
       if (apply && autoCount > 0) {
         const applied = await applyInferences(absFile, { execute });
-        console.log(`\n${applied} annotation${applied !== 1 ? "s" : ""} applied to ${filePath}`);
+        console.log(`\n${applied} annotation${applied !== 1 ? "s" : ""} applied to ${named[0]}`);
       } else if (!apply && autoCount > 0) {
         console.log(`\n${autoCount} auto-applicable; run with --apply to write them`);
       }
@@ -215,7 +189,7 @@ async function main() {
 
     case "drift": {
       rejectUnknownFlags([]);
-      const absFile = resolveDocArg(args.find(a => !a.startsWith("-")), "lldtdd drift <file.lld.md>");
+      const absFile = resolveDocArg("lldtdd drift <file.lld.md>");
       const doc = await parseFile(absFile);
       const allClaims = doc.groups.flatMap(g =>
         g.assertions.flatMap(a => [a.raw, ...(a.perspectives ?? []).map(p => p.raw)])
@@ -262,7 +236,7 @@ async function main() {
 
     case "mutate": {
       rejectUnknownFlags([]);
-      const absFile = resolveDocArg(args.find(a => !a.startsWith("-")), "lldtdd mutate <file.lld.md>");
+      const absFile = resolveDocArg("lldtdd mutate <file.lld.md>");
       const doc = await parseFile(absFile);
       if (!doc.module) { console.log("No module pointer found."); break; }
 
@@ -353,6 +327,7 @@ async function main() {
 
 if (import.meta.main) {
   main().catch(err => {
+    if (err instanceof NoSuchDocument) fail(err.message);
     // A stack trace names this tool's internals, which is the wrong thing to show someone who
     // mistyped a path. The stack is still one env var away for an actual bug.
     if (process.env.LLDTDD_DEBUG) console.error(err);
