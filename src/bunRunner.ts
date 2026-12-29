@@ -1,10 +1,10 @@
-import { writeFile, unlink, mkdir, rmdir, lstat } from "fs/promises";
-import { existsSync } from "fs";
+import { writeFile, unlink, rmdir, lstat } from "fs/promises";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { join, basename, extname, isAbsolute } from "path";
 import { tmpdir } from "os";
 import { randomUUID } from "crypto";
 import type { TestSuite, TestGroup, TestCase, RunResult, CaseResult, CaseStatus, AssertionStep } from "./types.ts";
-import { trackTempFile, trackTempProcess, untrackTempFile } from "./tempFiles.ts";
+import { trackSharedDir, trackTempFile, trackTempProcess, untrackTempFile } from "./tempFiles.ts";
 import type { Place } from "./projectCopy.ts";
 
 // The one import statement generated test files receive from lldtdd itself: path and binding
@@ -51,6 +51,21 @@ export async function runCapturing(command: string[], place: Pick<Place, "cwd" |
   }
 }
 
+/** Writes a file into a folder that another run may be removing, since each removes it when it finds it
+ *  empty. Once the file is there, it can't be. Synchronous, so there is next to no time between the two. */
+export function writeInto(dir: string, file: string, text: string): void {
+  for (let tries = 1; ; tries++) {
+    try {
+      mkdirSync(dir, { recursive: true });
+      return writeFileSync(file, text);
+    } catch (err) {
+      // Gone before the write, or gone while mkdir looked at what was in its way
+      const removed = ["ENOENT", "EEXIST"].includes((err as NodeJS.ErrnoException).code ?? "");
+      if (!removed || tries === 100) throw err;
+    }
+  }
+}
+
 export async function runSuite(suite: TestSuite, place?: Place): Promise<RunResult> {
   const moduleExists = suite.modulePath.length > 0 && existsSync(suite.modulePath);
   const start = Date.now();
@@ -71,7 +86,7 @@ export async function runSuite(suite: TestSuite, place?: Place): Promise<RunResu
     if (existing?.isSymbolicLink()) {
       throw new Error(`${tmpDir} is a symlink; refusing to write scratch files through it`);
     }
-    await mkdir(tmpDir, { recursive: true });
+    trackSharedDir(tmpDir);
   }
   const tmpFile = join(tmpDir, `lldtdd-${randomUUID()}.test.ts`);
 
@@ -82,7 +97,7 @@ export async function runSuite(suite: TestSuite, place?: Place): Promise<RunResu
     // project to reach node_modules, so an interrupted run would otherwise strand it in the user's
     // own source tree rather than the OS tmpdir.
     trackTempFile(tmpFile);
-    await writeFile(tmpFile, _gen);
+    writeInto(tmpDir, tmpFile, _gen);
     if (process.env.LLDTDD_DEBUG_GEN) await writeFile(process.env.LLDTDD_DEBUG_GEN, _gen);
 
     const { output, exitCode } = await runCapturing(["bun", "test", "--timeout", "120000", tmpFile], place);

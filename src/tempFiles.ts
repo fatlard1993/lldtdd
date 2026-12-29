@@ -13,10 +13,11 @@
 // For a tool whose pitch is that it never touches production code, leaving files behind is the wrong
 // failure mode.
 
-import { unlinkSync, rmSync } from "node:fs";
+import { unlinkSync, rmSync, rmdirSync } from "node:fs";
 
 const live = new Set<string>();
 const liveDirs = new Set<string>();
+const sharedDirs = new Set<string>();
 const liveKills = new Set<() => void>();
 let installed = false;
 
@@ -30,6 +31,10 @@ function removeAll(): void {
     try { unlinkSync(path); } catch { /* already gone, or never written */ }
   }
   live.clear();
+  for (const dir of sharedDirs) {
+    try { rmdirSync(dir); } catch { /* another run still has a file in it */ }
+  }
+  sharedDirs.clear();
   for (const dir of liveDirs) {
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
   }
@@ -69,6 +74,12 @@ export function trackTempFile(path: string): void {
 /** Stop tracking a path the normal cleanup already removed. */
 export function untrackTempFile(path: string): void {
   live.delete(path);
+}
+
+/** Track a directory other runs may be using too, removed only once it is empty. */
+export function trackSharedDir(dir: string): void {
+  installCleanupOnce();
+  sharedDirs.add(dir);
 }
 
 /** Track a whole directory, removed recursively. A browser profile is the case that needed this:
