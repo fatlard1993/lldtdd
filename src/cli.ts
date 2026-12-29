@@ -16,32 +16,81 @@ import { runSuite } from "./bunRunner.ts";
 import { runAndCheck, findDocuments, noneFound, printUnread, NoSuchDocument } from "./run.ts";
 
 const [, , command, ...args] = process.argv;
+interface Flag { names: string[]; about: string[] }
+
+const VERBOSE: Flag = { names: ["-v", "--verbose"], about: ["Show derived test for each assertion (source, call, assertion type)"] };
+const NO_MUTATE: Flag = { names: ["--no-mutate"], about: ["Skip mutation testing (run: assertions + drift only, faster)"] };
+const FAIL_ON_PENDING: Flag = { names: ["--fail-on-pending"], about: [
+  "run only: exit non-zero if any claim is pending, not just on failure.",
+  "For a mature corpus that has reached 0 pending and wants to stay there.",
+] };
+const FAIL_ON_WEAK: Flag = { names: ["--fail-on-weak"], about: [
+  "run only: exit non-zero if any claim passes on no-throw only (◐) --",
+  "green that checked nothing the code returned or did. Ratchets strength.",
+] };
+const APPLY: Flag = { names: ["--apply"], about: ["suggest only: write the annotations it is sure of into the document"] };
+const EXECUTE: Flag = { names: ["--execute"], about: [
+  "lint/suggest only: load the module under test for sharper",
+  "inference. This runs its top-level code and calls its zero-arg",
+  "exports in this process. Without it, both commands only read source.",
+] };
+const HELP_FLAG: Flag = { names: ["-h", "--help"], about: ["Show help, for one command when given after it"] };
+
+/** What each command takes. Its help and the flags it accepts are both read from here, so a flag can't be
+ *  accepted and left out of the help. */
+const COMMANDS: Record<string, { usage: string; about: string; flags: Flag[] }> = {
+  run: {
+    usage: "run [-v] [--no-mutate] [--fail-on-pending] [--fail-on-weak] [path...]",
+    about: "Run assertions, drift check, and mutation testing (default: **/*.lld.md)",
+    flags: [VERBOSE, NO_MUTATE, FAIL_ON_PENDING, FAIL_ON_WEAK],
+  },
+  lint: {
+    usage: "lint [--execute] [path...]",
+    about: "Check LLD files for structure and style issues (default: **/*.lld.md)",
+    flags: [EXECUTE],
+  },
+  suggest: {
+    usage: "suggest [--apply] [--execute] <file.lld.md>",
+    about: "Show (or apply) auto-inferred method decorations",
+    flags: [APPLY, EXECUTE],
+  },
+  drift: {
+    usage: "drift <file.lld.md>",
+    about: "Detect structural changes since HEAD that may invalidate claims",
+    flags: [],
+  },
+  mutate: {
+    usage: "mutate <file.lld.md>",
+    about: "Find claims that don't catch real implementation mutations",
+    flags: [],
+  },
+  help: { usage: "help", about: "Show every command and flag", flags: [] },
+};
+
+const column = (left: string, right: string[]): string =>
+  [`  ${left.padEnd(25)} ${right[0]}`, ...right.slice(1).map(line => " ".repeat(28) + line)].join("\n");
+
+const flagLines = (flags: Flag[]): string => flags.map(f => column(f.names.join(", "), f.about)).join("\n");
+
+const commandLines = Object.values(COMMANDS)
+  .map(({ usage, about }) => usage.length > 25 ? `  ${usage}\n${" ".repeat(28)}${about}` : column(usage, [about]))
+  .join("\n");
+
+const commandHelp = ({ usage, about, flags }: typeof COMMANDS[string]): string =>
+  `Usage: lldtdd ${usage}\n\n${about}\n\nFlags:\n${flagLines([...flags, HELP_FLAG])}`;
+
+const wantsHelp = (args: string[]): boolean => args.some(a => HELP_FLAG.names.includes(a));
+
 export const HELP = `
 lldtdd -- runnable Low Level Design docs: design documents whose claims execute as tests
 
 Commands:
-  run [-v] [--no-mutate] [--fail-on-pending] [--fail-on-weak] [path...]
-                            Run assertions, drift check, and mutation testing (default: **/*.lld.md)
-  lint [--execute] [path...]
-                            Check LLD files for structure and style issues
-  suggest [--apply] [--execute] <file>
-                            Show (or apply) auto-inferred method decorations
-  drift <file.lld.md>       Detect structural changes since HEAD that may invalidate claims
-  mutate <file.lld.md>      Find claims that don't catch real implementation mutations
-  help                      Show this message
+${commandLines}
 
 A path is a document, a directory or a glob. run and lint take any number; the others take one document.
 
 Flags:
-  -v, --verbose             Show derived test for each assertion (source, call, assertion type)
-  --no-mutate               Skip mutation testing (run: assertions + drift only, faster)
-  --fail-on-pending         run only: exit non-zero if any claim is pending, not just on failure.
-                            For a mature corpus that has reached 0 pending and wants to stay there.
-  --fail-on-weak            run only: exit non-zero if any claim passes on no-throw only (◐) --
-                            green that checked nothing the code returned or did. Ratchets strength.
-  --execute                 lint/suggest only: load the module under test for sharper
-                            inference. This runs its top-level code and calls its zero-arg
-                            exports in this process. Without it, both commands only read source.
+${flagLines([VERBOSE, NO_MUTATE, FAIL_ON_PENDING, FAIL_ON_WEAK, APPLY, EXECUTE, HELP_FLAG])}
 
 Which commands run your code:
   run and mutate execute the module under test -- that is what they are for.
@@ -65,9 +114,9 @@ const named = args.filter(a => !a.startsWith("-"));
 /** The one document a command was given, failing cleanly if it isn't there or isn't one. These commands
  *  report on, or write to, a single document; a second one named is refused, because leaving it out would
  *  read as having covered it. */
-function resolveDocArg(usage: string): string {
+function resolveDocArg(): string {
   const [filePath, ...more] = named;
-  if (!filePath) fail(`usage: ${usage}`);
+  if (!filePath) fail(`usage: lldtdd ${COMMANDS[command].usage}`);
   if (more.length > 0) fail(`${command} takes one document, and was given ${named.length}: ${named.join(", ")}`);
   const abs = resolve(process.cwd(), filePath);
   if (!existsSync(abs)) fail(`no such document: ${filePath}`);
@@ -91,7 +140,8 @@ export function invokeCli(...argv: string[]): { exitCode: number; stdout: string
  *  unrecognized one is a typo -- and silently ignoring it does the opposite of what was asked:
  *  `--no-mutat` runs the mutation pass the user meant to skip, `--verbos` stays quiet. The command
  *  that rejects an unknown *command* has to reject an unknown flag too, or the care is half-applied. */
-function rejectUnknownFlags(allowed: string[]): void {
+function rejectUnknownFlags(): void {
+  const allowed = COMMANDS[command ?? "run"].flags.flatMap(f => f.names);
   const unknown = args.filter(a => a.startsWith("-") && !allowed.includes(a));
   if (unknown.length > 0) fail(`unknown flag: ${unknown.join(", ")}  (run \`lldtdd help\`)`);
 }
@@ -99,9 +149,14 @@ function rejectUnknownFlags(allowed: string[]): void {
 async function main() {
   const cwd = process.cwd();
 
+  if (command && Object.hasOwn(COMMANDS, command) && command !== "help" && wantsHelp(args)) {
+    console.log(commandHelp(COMMANDS[command]));
+    return;
+  }
+
   switch (command ?? "run") {
     case "run": {
-      rejectUnknownFlags(["-v", "--verbose", "--no-mutate", "--fail-on-pending", "--fail-on-weak"]);
+      rejectUnknownFlags();
       const verbose = args.includes("--verbose") || args.includes("-v");
       const mutate = !args.includes("--no-mutate");
       const failOnPending = args.includes("--fail-on-pending");
@@ -112,7 +167,7 @@ async function main() {
     }
 
     case "lint": {
-      rejectUnknownFlags(["--execute"]);
+      rejectUnknownFlags();
       const execute = args.includes("--execute");
       const { files, empty } = await findDocuments(named, cwd);
       if (files.length === 0 || empty.length > 0) console.log(noneFound(empty));
@@ -147,10 +202,10 @@ async function main() {
     case "suggest": {
       // Flags are read positionally nowhere else, and a user who writes them in their habitual
       // trailing position should not silently get a dry run.
-      rejectUnknownFlags(["--apply", "--execute"]);
+      rejectUnknownFlags();
       const apply = args.includes("--apply");
       const execute = args.includes("--execute");
-      const absFile = resolveDocArg("lldtdd suggest [--apply] [--execute] <file.lld.md>");
+      const absFile = resolveDocArg();
       const result = await suggestFile(absFile, { execute });
 
       if (!result.moduleExists) {
@@ -188,8 +243,8 @@ async function main() {
     }
 
     case "drift": {
-      rejectUnknownFlags([]);
-      const absFile = resolveDocArg("lldtdd drift <file.lld.md>");
+      rejectUnknownFlags();
+      const absFile = resolveDocArg();
       const doc = await parseFile(absFile);
       printUnread(doc);
       const allClaims = doc.groups.flatMap(g =>
@@ -236,8 +291,8 @@ async function main() {
     }
 
     case "mutate": {
-      rejectUnknownFlags([]);
-      const absFile = resolveDocArg("lldtdd mutate <file.lld.md>");
+      rejectUnknownFlags();
+      const absFile = resolveDocArg();
       const doc = await parseFile(absFile);
       if (!doc.module) { console.log("No module pointer found."); break; }
 

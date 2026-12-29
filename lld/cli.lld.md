@@ -26,6 +26,9 @@ run the very mutation pass the user meant to skip.
 
 - `help` prints the command surface and exits zero
   - invokeCli("help") captures r → r.exitCode === 0
+- `--help` or `-h` after a command shows that command's help and exits zero, whatever else was typed // it is not an unknown flag: someone reaching for it has the command right
+  - invokeCli("run", "--help") captures r → r.exitCode === 0 && r.stdout.includes("Usage: lldtdd run") && r.stdout.includes("--no-mutate")
+  - invokeCli("mutate", "-h") captures r → r.exitCode === 0 && r.stdout.includes("Usage: lldtdd mutate") && !r.stdout.includes("--no-mutate")
 - an unrecognized command exits non-zero instead of showing help and succeeding
   - invokeCli("frobnicate") captures r → r.exitCode === 1
 - an unrecognized flag is rejected the same way, not silently ignored

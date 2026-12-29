@@ -59,6 +59,23 @@ describe("help", () => {
   });
 });
 
+describe("--help and -h after a command", () => {
+  for (const command of ["run", "lint", "suggest", "drift", "mutate", "help"]) {
+    it(`${command} shows its own help, and runs nothing`, async () => {
+      const dir = await workspace();
+      for (const flag of ["--help", "-h"]) {
+        const r = cli(dir, command, flag, "no-such.lld.md");
+        expect(r).toMatchObject({ exitCode: 0, stderr: "" });
+        expect(r.stdout).toContain(command === "help" ? "Commands:" : `Usage: lldtdd ${command}`);
+      }
+    }, 30_000); // two processes, and bun's five seconds is for none
+  }
+
+  it("does not make an unknown command a known one", async () => {
+    expect(cli(await workspace(), "toString", "--help").exitCode).toBe(1);
+  });
+});
+
 describe("unknown input", () => {
   it("exits non-zero on an unrecognized command, with the documented message", async () => {
     // A mistyped command that printed help and exited 0 would pass a CI step that meant to run

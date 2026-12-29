@@ -10,7 +10,8 @@ lldtdd suggest [--apply] [--execute] <file>
                                          Show (or apply) auto-inferred method decorations
 lldtdd drift <file.lld.md>               Detect structural changes that may invalidate claims
 lldtdd mutate <file.lld.md>              Find claims that don't catch real implementation bugs
-lldtdd help                              Show this message
+lldtdd help                              Show every command and flag
+lldtdd <command> -h|--help               Show one command's help
 ```
 
 Bare `lldtdd` is `lldtdd run`: it runs, and mutates, every document in the tree. There is no read-only default.
