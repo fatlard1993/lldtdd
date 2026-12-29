@@ -11,13 +11,16 @@ const BOOL    = /^(?:is\s+)?(true|false)$/i;
 const NULL_V  = /^(?:is\s+)?null$/i;
 const UNDEF_V = /^(?:is\s+)?undefined$/i;
 const SHAPE   = /^`(\{[^`]+\})`/;
-const RESOLVES = /^(?:resolves?|returns?)(?:\s+`(\{[^`]+\})`)?/i;
+const RESOLVES = /^(?:resolves?(?:\s+(?:with\s+)?`\{[^`]+\}`)?|returns?)$/i;
+// Prose may follow a backticked outcome (`AuthError` regardless of the password). A condition may not.
+const CONDITION_AFTER = /^\s*(?:and|or|with)\b|&&|\|\||[=!<>]=/;
 const NO_ERROR = /^no\s+error$/i;
 
 // ── Side-effect / spy patterns ────────────────────────────────────────
 
 const CALLED      = /^(?:(\w+)\s+)?called(?:\s+(once|twice|\d+\s+times?))?$/i;
-const CALLED_WITH = /^(?:(\w+)\s+)?called\s+with\s+(.+)$/i;
+// "the event" is the last argument of the claim's own call; a value spelled out here is compared with nothing
+const CALLED_WITH = /^(?:(\w+)\s+)?called\s+with\s+((?:the|that|its)\s+\w+)$/i;
 const NOT_CALLED  = /^(?:(\w+)\s+)?not\s+called$/i;
 const ALL_CALLED  = /^all\s+(?:\w+\s+)?called$/i;
 
@@ -139,7 +142,8 @@ export function tryDeterministic(
   // `Subject` is how the document names the module's default export; it becomes the constructor the
   // generated file already binds.
   if (assertion.scenario && outcome) {
-    if (ctx?.browserMissing) return null;
+    // Nothing repeats a scenario, and running it once would check something else
+    if (ctx?.browserMissing || assertion.repeat) return null;
 
     const observed = observedScenario(assertion.scenario, outcome, bindSubject, ctx?.browser ? ctx.modulePath : undefined);
     if (observed === "unreadable") return null;
@@ -233,11 +237,15 @@ export function tryDeterministic(
 
   // ── Outcome-based patterns ──────────────────────────────────────────
 
-  // Strip trailing " // prose explanation" and any (annotation) or [note] before matching
+  // Every step has to be a call this can make. Leaving one out would check a shorter sequence than the claim's.
+  if (assertion.extraCalls?.some(step => !step.method)) return null;
+
+  // Strip trailing " // prose explanation" and any (annotation) or [note] before matching. A note stands
+  // apart: `r[1]` is an index, and what follows an operator is its operand.
   const outcomeStripped = outcome
     .replace(/ \/\/ .+$/, "")
-    .replace(/\s*\([^)]*\)\s*$/, "")
-    .replace(/\s*\[[^\]]*\]\s*$/, "")
+    .replace(/(?<![&|=<>+\-*/!,]\s*)\s+\([^)]*\)\s*$/, "")
+    .replace(/(?<![&|=<>+\-*/!,]\s*)\s+\[[^\]]*\]\s*$/, "")
     .trim();
 
   // Strip ", not X [and not Y]" qualifier before matching primary outcome
@@ -248,7 +256,11 @@ export function tryDeterministic(
     : matchOutcome(primary);
 
   if (!step) return null;
-  if (negations.length > 0) step.negations = negations;
+  if (negations.length > 0) {
+    // These are the two whose test has a value to compare the negation with
+    if (step.type !== "equals" && step.type !== "shape") return null;
+    step.negations = negations;
+  }
 
   // Reached only for a claim carrying an outcome arrow, so the author stated what to check. That
   // holds whether or not they also named the call, which is why both branches are marked.
@@ -258,8 +270,6 @@ export function tryDeterministic(
 
   if (assertion.captures) {
     action.captures = assertion.captures;
-    // Only steps that actually parsed as a call can be emitted; a chain step whose condition
-    // wasn't a call expression has no method to invoke, and inventing one would be a guess.
     const extraCalls = (assertion.extraCalls ?? [])
       .filter((s): s is typeof s & { method: string } => !!s.method)
       .map(s => ({ method: s.method, args: s.args, captures: s.captures }));
@@ -305,7 +315,7 @@ function matchChainedOutcome(outcome: string): AssertionStep | null {
 function splitNegations(outcome: string): { primary: string; negations: string[] } {
   // Match ", not X" or ", not X and not Y" at end of outcome
   const match = outcome.match(/,\s*not\s+(.+)$/i);
-  if (!match) return { primary: outcome, negations: [] };
+  if (!match || isInsideQuotes(outcome, match.index!)) return { primary: outcome, negations: [] };
 
   const primary = outcome.slice(0, match.index).trim();
   const negPart = match[1];
@@ -325,10 +335,11 @@ function matchOutcome(outcome: string): AssertionStep | null {
   if (/^throws?$/i.test(outcome)) return { type: "throws" };
 
   const throwsMatch = outcome.match(THROWS);
+  if (throwsMatch && CONDITION_AFTER.test(outcome.slice(throwsMatch[0].length))) return null;
   if (throwsMatch) return { type: "throws", errorClass: throwsMatch[1], errorMessage: throwsMatch[2] };
 
   if (NO_ERROR.test(outcome))  return { type: "resolves" };
-  if (RESOLVES.test(outcome))  { const m = outcome.match(RESOLVES); return { type: "resolves", description: m?.[1] }; }
+  if (RESOLVES.test(outcome))  return { type: "resolves" };
 
   // Pure numeric literal first -- before ZERO, to avoid "200" matching ZERO (ends in "0")
   if (/^-?\d+(\.\d+)?$/.test(outcome)) {
@@ -360,6 +371,7 @@ function matchOutcome(outcome: string): AssertionStep | null {
   }
 
   const shapeMatch = outcome.match(SHAPE);
+  if (shapeMatch && CONDITION_AFTER.test(outcome.slice(shapeMatch[0].length))) return null;
   if (shapeMatch) return { type: "shape", description: shapeMatch[1] };
 
   // Return type assertions

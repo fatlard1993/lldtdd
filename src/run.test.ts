@@ -387,3 +387,30 @@ describe("nothing to run", () => {
     expect(r).toMatchObject({ exitCode: 0, passed: 0, failed: 0, pending: 0 });
   });
 });
+
+describe("a shape", () => {
+  it("is shallow: nothing compares its fields", async () => {
+    const dir = await workspace();
+    await writeFile(join(dir, "s.lld.md"), doc("double(2) -> `{ ok: true }`"));
+    const r = await runAndCheck("s.lld.md", dir, { silent: true, mutate: false });
+    expect([r.passed, r.shallow]).toEqual([0, 1]);
+  }, 30_000);
+});
+
+describe("a throws claim", () => {
+  const exitOf = async (claim: string) => {
+    const dir = await workspace();
+    await writeFile(join(dir, "locked.ts"), 'export function login() { throw new Error("account locked"); }\n');
+    await writeFile(join(dir, "s.lld.md"), `# S\n> locked.ts\n\n## G\n\n- login() -> ${claim}\n`);
+    return (await runAndCheck("s.lld.md", dir, { silent: true, mutate: false })).exitCode;
+  };
+
+  it("checks the message it names", async () => {
+    expect(await exitOf('`Error("account locked")`')).toBe(0);
+    expect(await exitOf('`Error("wrong password")`')).toBe(1);
+  }, 30_000);
+
+  it("checks a built-in class, which no module exports", async () => {
+    expect(await exitOf("`TypeError`")).toBe(1);
+  }, 30_000);
+});

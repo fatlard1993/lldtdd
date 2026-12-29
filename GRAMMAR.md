@@ -146,7 +146,7 @@ A claim whose only assertion is no-throw reports as **`◐ shallow`**, not `✓ 
 no-throw-only claim stays green against a gutted implementation. It is not an error: `run` exits 0
 and a document may legitimately mean only "this runs." `lint` names it, and `run --fail-on-weak`
 fails on it, for a corpus that wants every green to check a behavior. To strengthen one, give it a
-perspective that asserts the result (`-> resolves with \`{ ok: true }\``, a captured value, a spy).
+perspective that asserts the result (a returned value, a captured property, a spy).
 
 ### Form 3: Inline call with captures
 
@@ -218,7 +218,7 @@ appear anywhere an argument can, and only these two carry behavior the runner su
 
 | identifier | is | ask about it with |
 |---|---|---|
-| `spy` | a recording no-op | `-> spy called` / `called once` / `called with ...` / `not called` |
+| `spy` | a recording no-op | `-> spy called` / `called once` / `called with the event` / `not called` |
 | `thrower` | a handler that throws | usually paired with `-> resolves` on the publisher |
 
 Because a chain runs its calls in the order written, the *ordering* can be the claim:
@@ -389,12 +389,18 @@ here or an AST pattern in the implementation, or it stays pending; nothing is gu
 same document always derives the same suite. If a claim you care about is pending, this file is
 the list of shapes that would make it concrete.
 
+An outcome is read to its end. One that begins like a pattern here and goes on to say more (`returns 99`,
+`` `AuthError` and r === 3 ``) stays pending rather than being checked in part. Prose may follow a backticked outcome.
+
 ### Error throws
 ```
 -> `ErrorClass`
--> `ErrorClass("message")`
+-> `ErrorClass("message")`   (the message contains it)
 -> throws
 ```
+
+The class is one the module exports, or a built-in like `TypeError`. A class that is neither can't be told from any other
+error, so throwing anything passes.
 
 ### Value equality
 ```
@@ -419,9 +425,12 @@ every other.
 
 ### Shape
 ```
--> `{ field: Type }`       (structural match)
+-> `{ field: Type }`
 -> resolves with `{ ... }`
 ```
+
+The shape is for the reader: the test checks only that something came back, so the claim reports as `◐ shallow`. To have a
+field checked, capture the result and compare it.
 
 ### Spy / callback assertions (needs a **setup:** with `_subject`, or a claim that names `spy` in its own call)
 ```

@@ -660,11 +660,22 @@ function assertionCode(tc: TestCase, call: string, indent: string, subjectAlias:
       // error from an unrelated one (e.g. a removed guard letting a later line throw a plain
       // TypeError instead), so a real regression can hide behind a still-green test. Guarded at
       // runtime (not assumed at generation time) since the class must be a real, exported member
-      // of the subject module to safely reference here -- if it isn't, `.toThrow(undefined)`
-      // degrades to the same untargeted check this replaces, never a new false failure.
+      // of the subject module, or a built-in, to safely reference here -- if it is neither,
+      // `.toThrow(undefined)` degrades to the same untargeted check this replaces, never a new
+      // false failure.
       if (a.errorClass) {
         const ref = `${subjectAlias}.${a.errorClass}`;
-        return [`${indent}await expect(async () => { await ${call}; }).toThrow(typeof ${ref} === "function" ? ${ref} : undefined); // expected: ${a.errorClass}`];
+        const errorClass = `typeof ${ref} === "function" ? ${ref} : globalThis.${a.errorClass}`;
+        if (a.errorMessage === undefined) {
+          return [`${indent}await expect(async () => { await ${call}; }).toThrow(${errorClass}); // expected: ${a.errorClass}`];
+        }
+        // One call, looked at twice: a second could throw something else, or nothing.
+        return [
+          `${indent}const _thrown = await (async () => { await ${call}; })().then(() => null, error => ({ error }));`,
+          `${indent}const _rethrow = () => { if (_thrown) throw _thrown.error; };`,
+          `${indent}expect(_rethrow).toThrow(${errorClass}); // expected: ${a.errorClass}`,
+          `${indent}expect(_rethrow).toThrow(${JSON.stringify(a.errorMessage)});`,
+        ];
       }
       return [`${indent}await expect(async () => { await ${call}; }).toThrow();`];
     }
@@ -974,15 +985,16 @@ function parseOutput(suite: TestSuite, output: string, duration: number, exitCod
     return crashAll(crashReason() ?? `bun test ran ${reportedRun} of ${expectedRun} generated tests -- the suite exited before finishing (a subject that calls process.exit at import does this)`);
   }
 
-  // A passing assertion that verifies almost nothing. Two shapes reach here:
+  // A passing assertion that verifies almost nothing. Three reach here:
   //   - a bare `-> resolves` (no value, no error class, no shape) -- green for any implementation
-  //     that runs at all. `resolves with {shape}` keeps a description and is not this.
+  //     that runs at all.
+  //   - a `{ shape }`: the emitted check only confirms that something came back, and compares no field.
   //   - a `contains`/sentinel claim with no concrete substring: the emitted check only confirms the
   //     result is a string or object, so it is green for any inspectable return. A claim that names
   //     a marker but no marker text has not been verified to contain it.
-  // Both read as `◐ shallow`, not a full green. See CaseStatus.shallow.
+  // All read as `◐ shallow`, not a full green. See CaseStatus.shallow.
   const isNoThrowOnly = (a: AssertionStep): boolean =>
-    (a.type === "resolves" && !a.description && !(a.negations && a.negations.length > 0)) ||
+    a.type === "resolves" || (a.type === "shape" && !a.negations?.length) ||
     (a.type === "contains" && typeof a.expected !== "string");
 
   function caseResult(tc: TestCase, setup: boolean): CaseResult {

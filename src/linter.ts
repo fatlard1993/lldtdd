@@ -379,12 +379,12 @@ async function lintUnderivableClaims(state: LintState, filePath: string, opts: E
   // green the runner marks `◐ shallow`. Flagged at authoring so the author can decide: if the
   // claim means more than "it runs", the perspective has to say what. Warns on leaf cases (a claim
   // or perspective with nothing further under it), where no-throw is the whole of the evidence.
-  // Kept in step with the runner's own shallow predicate (bunRunner.ts): a bare `-> resolves`, or a
-  // `contains`/sentinel claim with no substring to look for. One definition of "weak green" would be
+  // Kept in step with the runner's own shallow predicate (bunRunner.ts): a bare `-> resolves`, a
+  // `{ shape }` whose fields nothing compares, or a `contains`/sentinel claim with no substring to look for. One definition of "weak green" would be
   // better than two, but the runner's runs per-suite in the subprocess parser and this one runs at
   // authoring time; they must agree, so any change to one belongs in the other.
-  const isNoThrowOnly = (a: { type: string; description?: string; negations?: string[]; expected?: unknown }): boolean =>
-    (a.type === "resolves" && !a.description && !(a.negations && a.negations.length > 0)) ||
+  const isNoThrowOnly = (a: { type: string; negations?: string[]; expected?: unknown }): boolean =>
+    a.type === "resolves" || (a.type === "shape" && !a.negations?.length) ||
     (a.type === "contains" && typeof a.expected !== "string");
   const scanWeak = (cases: typeof suite.groups[number]["cases"]): void => {
     for (const tc of cases) {

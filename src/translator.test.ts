@@ -268,3 +268,47 @@ describe("translate -- escape sequences in a claim's arguments", () => {
     expect(suite.groups[0].cases[0].action.args).toEqual(["a\\b"]);
   });
 });
+
+/** An outcome used to match on how it began: `returns 99` was a no-throw check, and passed for a function
+ *  returning 3. What the grammar can't read to the end stays pending, which says so. */
+describe("translate -- a claim is read to its end or not at all", () => {
+  const read = async (claim: string) => {
+    const { docPath } = await moduleWithDoc(
+      "export function f(x?: unknown): unknown { return x; }\nexport function g(): unknown[] { return [1, 1]; }\nexport default class { v = 0; }",
+      `# S\n> subject.ts\n\n## G\n**method:** \`f\`\n\n- ${claim}\n`
+    );
+    return (await translate(await parseFile(docPath))).groups[0].cases[0];
+  };
+
+  it.each([
+    "f(1) -> returns 99",
+    "f(1) -> resolves to 99",
+    "f(1) -> `{ ok: true }` && 1 === 2",
+    "f(1) -> `Error` and 1 === 2",
+    "f(1) -> throws `Error` with \"a message\"",
+    "f(1) -> `Error`, not `TypeError`",
+    "f(1) captures r -> r === 1, not 1",
+    "f(1) -> does not contain \"a\", not null",
+    "f(1) captures r then r.nope() captures s -> r === 1",
+    "3 x new Subject() captures b -> b.v === 1",
+    "f(1) -> handler called with 99",
+  ])("leaves `%s` pending", async claim => {
+    expect((await read(claim)).source).toBe("pending");
+  });
+
+  it.each([
+    ["f(1) -> returns a function", "property"],
+    ["f(1) -> `AuthError` whatever the password was", "throws"],
+    ["f(1) -> resolves with `{ ok: true }`", "resolves"],
+    ["f(1) -> handler called with the event", "calledWith"],
+    ["f(1) -> null (it was never set)", "equals"],
+  ])("still reads `%s`", async (claim, type) => {
+    const tc = await read(claim);
+    expect([tc.source, tc.assertion.type]).toEqual(["deterministic", type as typeof tc.assertion.type]);
+  });
+
+  it("takes an index or a bracketed operand as part of the expression, not a note after it", async () => {
+    expect((await read("g() captures r -> r[0] !== r[1]")).assertion.code).toBe("expect(r[0]).not.toBe(r[1]);");
+    expect((await read("f(1) captures r -> r === 1 && (r === 2)")).assertion.code).toContain("(r === 2)");
+  });
+});
