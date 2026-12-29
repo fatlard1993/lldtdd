@@ -63,6 +63,18 @@ Whether a group needs an explicit `**method:**` depends on what its module *is*,
 
 A `**method:**` annotation applies to the *whole group* uniformly -- every assertion and perspective under that heading resolves through the same call, not a call chosen per-claim. If a group states two or more genuinely different behaviors (e.g. "delete removes the record" and "delete with a destination moves it instead"), giving them one shared method produces identical passing test code for both, which proves nothing about the difference between them. Split them into separate `##` groups, each with its own method, instead.
 
+### Lines that can't be read
+
+Prose, quotes, tables and code are for the reader, and the parser passes over them. A line written like a claim or an
+annotation is not prose, so one it has no reading for fails `run`, and is an error in `lint`:
+
+- a claim with another bullet (`* `, `+ `), a number or no bullet, or above the first `## ` heading
+- a perspective with no claim above it
+- indented text after a blank line under a claim: close it up to make it part of the claim, or write it at the margin as prose
+- an annotation without its backticks, on more than one line, in the wrong place, given twice in a group, or with a name there is none of
+- a `**mock-http:**` that isn't JSON
+- a `##` heading with no space after it, and anything above the `# Title`
+
 ---
 
 ## Assertion forms

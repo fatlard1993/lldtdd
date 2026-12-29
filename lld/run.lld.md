@@ -5,7 +5,7 @@
 
 The `run` command is the primary entry point. It executes the full pipeline -- translating claims,
 generating tests, running them, checking drift, and running mutation testing -- in one invocation.
-Exactly one thing decides the exit code: whether a claim the tool could verify came out false.
+One question decides the exit code: is anything this document claims known to be false, or never read?
 Drift and surviving mutations are reported alongside, but neither fails the run -- both are signals
 that a human has to weigh, not verdicts the tool is entitled to reach on its own.
 
@@ -50,6 +50,19 @@ information is close to nothing. `src/run.ts` is still covered by the claims the
 
 - the same check under two claims is two verdicts; when it is false both claims fail, and the claims beside them keep their own results
   - runDocument("lld/fixtures/repeated.lld.md") captures r → r.failed === 4 && r.passed === 1
+
+## A line that can't be read fails the run
+
+**method:** `runDocument`
+
+A pending claim is one the tool read and can't check yet, and the run lists it. A `* ` bullet, or an
+annotation missing its backticks, used to be no claim at all: nothing counted it, and the document
+passed. That is a green for a check nobody made, so the run stops being one.
+
+- a line written like a claim that the parser has no reading for fails the run, though every claim it did read holds
+  - runDocument("lld/fixtures/unread.lld.md") captures r → r.exitCode === 1 && r.failed === 0 && r.passed === 1
+- it is counted on its own, since nothing was found false
+  - runDocument("lld/fixtures/unread.lld.md") captures r → r.unread === 1
 
 ## Mutation testing runs automatically after a passing suite
 

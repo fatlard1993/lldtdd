@@ -222,6 +222,22 @@ describe("several documents", () => {
   }, 30_000);
 });
 
+describe("a line the parser doesn't take up", () => {
+  it("fails run and lint, naming the line", async () => {
+    const dir = await workspaceWithDocs();
+    await writeFile(join(dir, "docs", "stray.lld.md"),
+      "# S\n> ./subject.ts\n\n## D\n**method:** `double`\n\n- double(2) → 4\n* double(2) → 5\n");
+    for (const args of [["run", "docs/stray.lld.md", "--no-mutate"], ["lint", "docs/stray.lld.md"]]) {
+      const r = cli(dir, ...args);
+      expect(r.exitCode).toBe(1);
+      expect(r.stdout).toMatch(/line +8/);
+    }
+    const mutate = cli(dir, "mutate", "docs/stray.lld.md");
+    expect(mutate.exitCode).toBe(1);
+    expect(mutate.stdout).toContain("line 8");
+  }, 120_000);
+});
+
 describe("single-document commands", () => {
   it("refuse a directory argument cleanly instead of reading it", async () => {
     const dir = await workspace();

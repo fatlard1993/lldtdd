@@ -1,6 +1,6 @@
 import { readFile } from "fs/promises";
 import { resolve, dirname } from "path";
-import type { LLDDocument, LLDGroup, RawAssertion, ScenarioStep } from "./types.ts";
+import type { LLDDocument, LLDGroup, RawAssertion, ScenarioStep, UnreadLine } from "./types.ts";
 import { isContained } from "./pathContainment.ts";
 
 const ARROW = "→";
@@ -66,6 +66,38 @@ export function joinWrapped(lines: string[]): string[] {
   return joined;
 }
 
+/** Whether a line outside any bullet is a check all the same: an outcome, after a list marker or a capture.
+ *  Backticked spans are a sentence quoting one. */
+function looksLikeCheck(line: string): boolean {
+  if (line.startsWith(">")) return false;
+  const said = line.replace(/`[^`]*`/g, "");
+  return said.includes(ARROW) && (/^(?:[*+•–]\s|-[^-]|\d+[.)]\s)/.test(said) || /\bcaptures\s+\w/.test(said));
+}
+
+/** The lines inside code fences. A fence nobody closed is not one: everything after it is still the document. */
+function fencedLines(lines: string[]): Set<number> {
+  const fenced = new Set<number>();
+  let open = -1;
+  lines.forEach((line, i) => {
+    if (!FENCE.test(line.trim())) return;
+    if (open < 0) { open = i; return; }
+    for (let j = open; j <= i; j++) fenced.add(j);
+    open = -1;
+  });
+  return fenced;
+}
+
+/** Why a line written as an annotation wasn't taken as one. */
+function whyNoAnnotation(name: string, inGroup: boolean): string {
+  const [here, there] = inGroup ? [GROUP_ANNOTATIONS, DOCUMENT_ANNOTATIONS] : [DOCUMENT_ANNOTATIONS, GROUP_ANNOTATIONS];
+  if (here.includes(name)) {
+    const value = name === "mutate" || name === "browser" ? "true or false" : "a `value` in backticks";
+    return `an annotation is **name:** and ${value}, on one line`;
+  }
+  if (!there.includes(name)) return "no annotation has that name";
+  return inGroup ? "that annotation belongs to the document, above the first ## heading" : "that annotation belongs to a group, under its ## heading";
+}
+
 export async function parseFile(filePath: string, root?: string): Promise<LLDDocument> {
   return parse(await readFile(filePath, "utf-8"), filePath, root);
 }
@@ -113,6 +145,7 @@ export function parse(content: string, sourcePath: string, root: string = proces
   // the file path normalized, content handed straight to parse (runContentAndCheck, suggestFile)
   // had every arrow claim silently demote to a bare invariant -- all pending, exit 0. The
   // substitution never spans a newline, so line numbers reported below still match the source.
+  const written = content.split("\n");
   const lines = joinWrapped(content.replace(/ *-> */g, " → ").split("\n"));
 
   let title = "";
@@ -126,12 +159,30 @@ export function parse(content: string, sourcePath: string, root: string = proces
   let currentGroup: LLDGroup | null = null;
   let bodyStarted = false;
 
-  for (const line of lines) {
+  const unread: UnreadLine[] = [];
+  const fenced = fencedLines(lines);
+  let annotated = new Set<string>(); // the annotations already given, in this group or above the first
+  let afterBullet = false; // still among a bullet's own lines, so an indented one is part of it
+
+  for (const [i, line] of lines.entries()) {
     const trimmed = line.trim();
+    const leaveUnread = (why: string) => {
+      if (!fenced.has(i)) unread.push({ line: i + 1, text: written[i].trim(), why });
+    };
 
     if (!title) {
       if (trimmed.startsWith("# ")) title = trimmed.slice(2).trim();
+      else if (unread.length === 0 && (/^(?:## |> |- )/.test(trimmed) || annotationName(trimmed))) {
+        leaveUnread("nothing is read until the document's `# Title`");
+      }
       continue;
+    }
+
+    const annotation = fenced.has(i) ? null : annotationName(trimmed);
+    if (annotation) {
+      if (annotated.has(annotation)) leaveUnread("it is given twice here, and only one can count");
+      annotated.add(annotation);
+      afterBullet = false;
     }
 
     if (!moduleRaw && trimmed.startsWith("> ")) {
@@ -155,8 +206,12 @@ export function parse(content: string, sourcePath: string, root: string = proces
       if (currentGroup) groups.push(currentGroup);
       currentGroup = { name: trimmed.slice(3).trim(), assertions: [] };
       bodyStarted = true;
+      annotated = new Set();
+      afterBullet = false;
       continue;
     }
+
+    if (/^##\w/.test(trimmed)) { leaveUnread("a heading needs a space after its ##"); continue; }
 
     if (currentGroup) {
 
@@ -184,7 +239,8 @@ export function parse(content: string, sourcePath: string, root: string = proces
 
       const mockHttpMatch = trimmed.match(/^\*\*mock-http:\*\*\s*`(.+?)`/i);
       if (mockHttpMatch) {
-        try { currentGroup.mockHttp = JSON.parse(mockHttpMatch[1].trim()); } catch {}
+        try { currentGroup.mockHttp = JSON.parse(mockHttpMatch[1].trim()); }
+        catch { leaveUnread("its value is not valid JSON, so there is no mock"); }
         continue;
       }
 
@@ -195,15 +251,29 @@ export function parse(content: string, sourcePath: string, root: string = proces
         if (last) {
           last.perspectives = last.perspectives ?? [];
           last.perspectives.push(parseAssertion(text));
+          afterBullet = true;
+        } else {
+          leaveUnread("an indented bullet is a perspective, and there is no claim above it");
         }
         continue;
       }
 
       if (trimmed.startsWith("- ")) {
         currentGroup.assertions.push(parseAssertion(trimmed.slice(2).trim()));
+        afterBullet = true;
+        continue;
       }
+
+      if (annotation) { leaveUnread(whyNoAnnotation(annotation, true)); continue; }
+      if (!trimmed || HEADING.test(trimmed) || RULE.test(trimmed) || trimmed.startsWith("<!--")) continue;
+      if (STRAY_BULLET.test(trimmed) || looksLikeCheck(trimmed)) { leaveUnread("a claim is a `- ` bullet"); continue; }
+      if (!/^\s/.test(written[i])) afterBullet = false;
+      else if (afterBullet) leaveUnread("a blank line ends a claim; close it up, or write this at the margin as prose");
       continue;
     }
+
+    if (annotation) { leaveUnread(whyNoAnnotation(annotation, false)); continue; }
+    if (looksLikeCheck(trimmed)) { leaveUnread("a claim belongs to a group, under its ## heading"); continue; }
 
     if (!bodyStarted && trimmed && !trimmed.startsWith("#")) {
       descLines.push(trimmed);
@@ -230,6 +300,7 @@ export function parse(content: string, sourcePath: string, root: string = proces
     companionModule,
     mutate: docMutate,
     groups,
+    unread,
     sourcePath: absSource,
     root: resolve(root),
   };

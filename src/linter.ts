@@ -4,7 +4,7 @@ import { resolve, dirname, relative, isAbsolute } from "path";
 import { getModuleExports, type ExecutionOptions } from "./inference.ts";
 import { translate } from "./translator/index.ts";
 import { matchIsGeneralizing } from "./ast/index.ts";
-import { parseFile, joinWrapped } from "./parser.ts";
+import { parse, parseFile, joinWrapped } from "./parser.ts";
 
 export interface LintIssue {
   level: "error" | "warning";
@@ -481,6 +481,10 @@ export async function lintFile(filePath: string, opts: ExecutionOptions = {}): P
   // annotation above. Lint's job is to report the document, not to die of it, so the refusal
   // becomes an ERROR here -- once, however many resolution sites saw the pointer.
   try {
+    // What the scan above has already named, it named better.
+    for (const { line, text, why } of parse(raw, filePath).unread) {
+      if (!issues.some(i => i.level === "error" && i.line === line)) state.err(line, `Not read, so not checked -- ${why}: "${text.slice(0, 60)}"`);
+    }
     await lintDocumentLevel(state, opts);
     await lintUnderivableClaims(state, filePath, opts);
   } catch (e) {

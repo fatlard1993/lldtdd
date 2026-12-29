@@ -23,11 +23,20 @@ export interface LLDDocument {
    *  Undefined means the default (mutation on). `--no-mutate` still overrides everything. */
   mutate?: boolean;
   groups: LLDGroup[];
+  /** Lines written like a claim or an annotation that the parser has no reading for. A run fails on them: a
+   *  document that passed without one would be vouching for a check that was never made. */
+  unread: UnreadLine[];
   sourcePath: string;
   /** The project root this document's module pointers were resolved and contained against. Carried
    *  on the document so downstream fact extraction enforces the same boundary on transitively-read
    *  imports that the parser enforced on the module pointer itself. */
   root: string;
+}
+
+export interface UnreadLine {
+  line: number;
+  text: string;
+  why: string;
 }
 
 export interface LLDGroup {

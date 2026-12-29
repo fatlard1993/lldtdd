@@ -59,6 +59,14 @@ function printError(error: string, indent: string): void {
   for (const line of error.split("\n")) console.log(`${indent}${c.red(line)}`);
 }
 
+/** Names each line of a document the parser had no reading for. */
+export function printUnread(doc: LLDDocument): void {
+  for (const { line, text, why } of doc.unread) {
+    console.log(`  ${c.red("✗")} ${c.bold(`line ${line} is not read`)}  ${text}`);
+    console.log(`    ${c.red(why)}`);
+  }
+}
+
 /** Structured result returned by runAndCheck -- no process.exit called. */
 export interface RunOutcome {
   passed: number;
@@ -70,6 +78,8 @@ export interface RunOutcome {
    *  but "it ran". Counted apart from `passed` so a weak green is visible. */
   shallow: number;
   survivingMutations: number;
+  /** Lines written like a claim or an annotation that the parser has no reading for. Any fails the run. */
+  unread: number;
   /** Mutants that never loaded, so nothing was learned from them. Reported separately from
    *  survivors because they are a different fact: a survivor means the claims are weak, an
    *  errored mutant means the probe itself did not happen. */
@@ -93,6 +103,7 @@ async function runDocs(
   let totalShallow = 0;
   let totalSurvivedMutations = 0;
   let totalErroredMutations = 0;
+  let totalUnread = 0;
   let browserGatedPending = 0;
   let hadDrift = false;
   // Modules whose fact extraction degraded (see DegradedExtraction), by relative path → stages.
@@ -152,6 +163,7 @@ async function runDocs(
           if (p.error) printError(p.error, "      ");
         }
       }
+      printUnread(doc);
       // A document whose module pointer resolves to nothing reports exactly like one written
       // before its implementation -- every claim pending, exit 0. Both are legitimate states and
       // the run cannot tell the author which one they are in, so it names the file it looked for.
@@ -173,6 +185,7 @@ async function runDocs(
         console.log(`  ${c.yellow("no claims found")} ${c.dim(`-- run \`lldtdd lint${rel}\` to check the document's structure`)}`);
       }
     }
+    totalUnread += doc.unread.length;
     totalPassed += r.passed;
     totalFailed += r.failed;
     totalPending += r.pending;
@@ -376,13 +389,18 @@ async function runDocs(
     console.log(`\n${c.red(`${totalShallow} no-throw-only claim(s)`)} -- --fail-on-weak is set, so this is a failure`);
   }
 
-  // Only a failing assertion fails the run (plus pending/weak, when their flags are set). Drift and
+  if (!opts.silent && totalUnread > 0) {
+    console.log(`\n${c.red(`${totalUnread} line(s) not read`)} -- a check that wasn't read wasn't made, so this is a failure`);
+  }
+
+  // Only a failing assertion, or a line that could be one, fails the run (plus pending/weak, when their flags are set). Drift and
   // surviving mutations are both reported and both advisory: they say "this document may need
   // attention", which is a judgment call for the author, not a fact the tool can settle. A surviving
   // mutation in particular is often a claim that is deliberately silent about a behavior -- treating
   // that as a build failure pressures authors into writing coverage-shaped claims, which is exactly
   // what an LLD is not for.
   const failed = totalFailed > 0
+    || totalUnread > 0
     || (!!opts.failOnPending && totalPending > 0)
     || (!!opts.failOnWeak && totalShallow > 0);
   return {
@@ -391,6 +409,7 @@ async function runDocs(
     pending: totalPending,
     indirect: totalIndirect,
     shallow: totalShallow,
+    unread: totalUnread,
     survivingMutations: totalSurvivedMutations,
     erroredMutations: totalErroredMutations,
     hadDrift,
@@ -475,7 +494,7 @@ export async function runAndCheck(
   // Reporting nothing at all and exiting 0 reads as "everything passed".
   if (lldFiles.length === 0) {
     if (!opts.silent) console.log(noneFound(empty));
-    return { passed: 0, failed: 0, pending: 0, indirect: 0, shallow: 0, survivingMutations: 0, erroredMutations: 0, hadDrift: false, exitCode: 0 };
+    return { passed: 0, failed: 0, pending: 0, indirect: 0, shallow: 0, unread: 0, survivingMutations: 0, erroredMutations: 0, hadDrift: false, exitCode: 0 };
   }
 
   if (!opts.silent && empty.length > 0) console.log(noneFound(empty));

@@ -292,3 +292,40 @@ describe("a check that wraps", () => {
     }
   });
 });
+
+describe("a line the parser doesn't take up", () => {
+  const HEAD = "# T\n> src/a.ts\n\n";
+  const lines = (content: string) => parseDoc(content).unread.map(u => u.line);
+
+  it.each([
+    ["a `*` bullet", `${HEAD}## G\n\n- f() -> 3\n* f() -> 99`, 7],
+    ["a `+` line under a check", `${HEAD}## G\n\n- f() captures r -> r === 3\n  + 9`, 7],
+    ["a numbered check", `${HEAD}## G\n\n1. f() -> 99`, 6],
+    ["a bullet with no space", `${HEAD}## G\n\n-f() -> 99`, 6],
+    ["a check with no bullet", `${HEAD}## G\n\nf() captures r -> r === 99`, 6],
+    ["the rest of a check after a blank line", `${HEAD}## G\n\n- f() captures r -> r === 3\n\n  && r === 99`, 8],
+    ["a perspective with no claim above it", `${HEAD}## G\n\n  - f() -> 99`, 6],
+    ["a check above the first group", `${HEAD}- f() -> 99\n\n## G`, 4],
+    ["anything above the title", "> src/a.ts\n\n# T\n\n## G", 1],
+    ["a document with no title", "## G\n\n- f() -> 99", 1],
+    ["a heading with no space", `${HEAD}##G`, 4],
+    ["an annotation without its backticks", `${HEAD}## G\n**beforeEach:** reset()`, 5],
+    ["an annotation that wraps", `${HEAD}## G\n**setup:** \`make({\n  a: 1 })\``, 5],
+    ["an annotation of a group's, above every group", `${HEAD}**setup:** \`make()\``, 4],
+    ["an annotation of the document's, in a group", `${HEAD}## G\n**companion:** \`src/b.ts\``, 5],
+    ["an annotation there is none of", `${HEAD}## G\n**before-each:** \`reset()\``, 5],
+    ["an annotation said twice", `${HEAD}## G\n**setup:** \`a()\`\n**setup:** \`b()\``, 6],
+    ["a mock-http that isn't JSON", `${HEAD}## G\n**mock-http:** \`{ nope\``, 5],
+  ])("is named: %s", (_what, content, line) => {
+    expect(lines(content)).toEqual([line]);
+  });
+
+  it("is not prose, code, or a rule", () => {
+    expect(lines([
+      `${HEAD}About it:`, "- one thing", "- another", "",
+      "## G", "**setup:** `make()`", "", "Prose, with `f() captures r -> r` in it.", "", "> a quote", "",
+      "1. first", "2. second", "", "**Note:** more prose.", "", "- f() -> 3", "", "---", "", "```js", "* f() -> 3", "  g()", "```", "",
+      "## H", "**setup:** `make()`", "", "- f() -> 3", "",
+    ].join("\n"))).toEqual([]);
+  });
+});

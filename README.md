@@ -135,7 +135,7 @@ bun add -d lldtdd
 bunx lldtdd run
 ```
 
-`run` exits non-zero only when a claim it checked is false, so it can go in CI from the first day.
+`run` exits non-zero only when a claim it checked is false, or a line written as one can't be read, so it can go in CI from the first day.
 
 **An `.lld.md` file is executable input.** Running a document runs code: its claims call your module, and its steps run as written. That is the same trust you give a `Makefile` or a test file. **Review a `.lld.md` the way you would review source, especially one arriving in a pull request.** `lint`, `suggest` and `drift` only read, unless you pass `--execute`. More in [Security](SECURITY.md).
 

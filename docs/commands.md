@@ -36,13 +36,16 @@ Checks every claim, then does two more passes:
 
 ### What makes a run fail
 
-`run` exits non-zero for exactly three reasons:
+`run` exits non-zero for exactly four reasons:
 
 | Reason | When |
 | --- | --- |
 | a claim it could check came out false | always |
+| a line is written like a claim or an annotation, and can't be read as one | always |
 | a claim is pending | only with `--fail-on-pending` |
 | a claim's only green is a no-throw check | only with `--fail-on-weak` |
+
+The second is a `* ` bullet, a check above the first group, an annotation missing its backticks, and [the rest of that list](../GRAMMAR.md#lines-that-cant-be-read). Passing over one would report a check that was never made, so the run names its line and what to write instead. `lint` reports the same lines as errors, `mutate` won't start until they are fixed, and `drift` names them.
 
 The two flags are ratchets, for a set of documents that has reached no pending claims, or no weak ones, and wants to stay there. Left off, they change nothing: pending is the right state for a document written before its code, and "this runs" may be all a claim means.
 
@@ -68,7 +71,7 @@ A module that isn't committed yet has nothing to compare with, and the command s
 
 ![lldtdd lint naming two claims by line: one that can only ever be pending, and one that passes on no-throw only](lint.png)
 
-`lldtdd lint` reads documents without running them. It names a missing title or module pointer, claims that can only ever be pending, claims whose only check is that nothing threw, and claims that would stop being checked if they were reworded. Errors exit 1; warnings don't.
+`lldtdd lint` reads documents without running them. It names a missing title or module pointer, lines it can't read, claims that can only ever be pending, claims whose only check is that nothing threw, and claims that would stop being checked if they were reworded. Errors exit 1; warnings don't.
 
 ## suggest
 

@@ -13,7 +13,7 @@ import { detectDrift, hasDriftBaseline } from "./drift.ts";
 import { runMutations, summarizeMutations } from "./mutate.ts";
 import { translate } from "./translator/index.ts";
 import { runSuite } from "./bunRunner.ts";
-import { runAndCheck, findDocuments, noneFound, NoSuchDocument } from "./run.ts";
+import { runAndCheck, findDocuments, noneFound, printUnread, NoSuchDocument } from "./run.ts";
 
 const [, , command, ...args] = process.argv;
 export const HELP = `
@@ -48,8 +48,8 @@ Which commands run your code:
   lint, suggest, and drift only read it, unless you pass --execute.
 
 Exit codes:
-  run exits non-zero only when a verified claim fails. Drift and surviving
-  mutations are reported but advisory. An unrecognized command exits 1.
+  run exits non-zero when a verified claim fails, or a line written like a claim
+  can't be read. Drift and surviving mutations are reported but advisory. An unrecognized command exits 1.
 `.trim();
 
 /** Prints one line and exits non-zero. For user mistakes -- a bad path, a missing argument -- where
@@ -191,6 +191,7 @@ async function main() {
       rejectUnknownFlags([]);
       const absFile = resolveDocArg("lldtdd drift <file.lld.md>");
       const doc = await parseFile(absFile);
+      printUnread(doc);
       const allClaims = doc.groups.flatMap(g =>
         g.assertions.flatMap(a => [a.raw, ...(a.perspectives ?? []).map(p => p.raw)])
       );
@@ -239,6 +240,12 @@ async function main() {
       const absFile = resolveDocArg("lldtdd mutate <file.lld.md>");
       const doc = await parseFile(absFile);
       if (!doc.module) { console.log("No module pointer found."); break; }
+
+      if (doc.unread.length > 0) {
+        printUnread(doc);
+        console.log("Mutation results would leave those lines out; fix them first.");
+        process.exit(1);
+      }
 
       const modulePath = doc.module;
       console.log(`\nMutation test: ${modulePath.replace(cwd + "/", "")}\n`);
