@@ -529,7 +529,7 @@ An LLD's `> module.js` header sets the default module for the whole file. When a
 - missing fields default to empty string, not null
 ```
 
-The `**module:**` override applies only to that group. The rest of the LLD still uses the document-level module. This pattern is for when the contract's evidence naturally lives in a collaborating module.
+The `**module:**` override applies only to that group. The rest of the LLD still uses the document-level module. Inside the group, `Subject` is the group's module and `new Subject()` its default class; where it has none, the claim fails rather than constructing the document's. This pattern is for when the contract's evidence naturally lives in a collaborating module.
 
 ---
 

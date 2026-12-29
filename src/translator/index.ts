@@ -235,7 +235,7 @@ export async function translate(doc: LLDDocument, opts: ExecutionOptions = {}): 
         ? groupFacts.mockResponseShape
         : undefined);
 
-    groups.push({ name: group.name, setup: group.setup, beforeEach: effectiveBeforeEach, beforeAll: effectiveBeforeAll, method: group.method, modulePath: group.moduleOverride, moduleIsDefaultCrud: groupFacts?.isDefaultCrud && !!group.moduleOverride, mockHttp: effectiveMockHttp, cases });
+    groups.push({ name: group.name, setup: group.setup, beforeEach: effectiveBeforeEach, beforeAll: effectiveBeforeAll, method: group.method, modulePath: group.moduleOverride, constructorModulePath: overrideFacts?.constructorModulePath, moduleIsDefaultCrud: groupFacts?.isDefaultCrud && !!group.moduleOverride, mockHttp: effectiveMockHttp, cases });
   }
 
   return {

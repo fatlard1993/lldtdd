@@ -414,3 +414,46 @@ describe("a throws claim", () => {
     expect(await exitOf("`TypeError`")).toBe(1);
   }, 30_000);
 });
+
+describe("a group about another module", () => {
+  const boxes = async () => {
+    const dir = await workspace();
+    await writeFile(join(dir, "crate.js"), "export default class Crate { n = 2 }\n");
+    await writeFile(join(dir, "box.js"), "export default class Box { n = 1 }\n");
+    return dir;
+  };
+  const about = (primary: string, claim: string, group = "box.js") =>
+    `# S\n> ${primary}\n\n## Other\n**module:** \`${group}\`\n\n- a claim\n  - ${claim}\n`;
+  const run = async (dir: string, text: string) => {
+    await writeFile(join(dir, "s.lld.md"), text);
+    return runAndCheck("s.lld.md", dir, { silent: true, mutate: false });
+  };
+
+  it("constructs that module's class, where the document's own is a class too", async () => {
+    const dir = await boxes();
+    expect((await run(dir, about("crate.js", "new Subject() captures b -> b.n === 1"))).exitCode).toBe(0);
+    expect((await run(dir, about("crate.js", "new Subject() captures b -> b.n === 2"))).exitCode).toBe(1);
+  });
+
+  it("constructs that module's class, where the document's own has none", async () => {
+    const dir = await boxes();
+    expect((await run(dir, about("subject.ts", "new Subject() captures b -> b.n === 1"))).exitCode).toBe(0);
+  });
+
+  it("calls that module's functions, where two modules share a file name", async () => {
+    const dir = await boxes();
+    for (const [folder, n] of [["songs", 1], ["albums", 2]] as const) {
+      await mkdir(join(dir, folder));
+      await writeFile(join(dir, folder, "index.js"), `export const count = () => ${n};\n`);
+    }
+    const group = (folder: string, n: number) =>
+      `## ${folder}\n**module:** \`${folder}/index.js\`\n\n- a claim\n  - new Array() captures start then Subject.count() captures n -> n === ${n}\n\n`;
+    expect((await run(dir, `# S\n> crate.js\n\n${group("songs", 1)}${group("albums", 2)}`)).exitCode).toBe(0);
+    expect((await run(dir, `# S\n> crate.js\n\n${group("songs", 2)}${group("albums", 2)}`)).exitCode).toBe(1);
+  });
+
+  it("fails where that module has no class, rather than constructing the document's", async () => {
+    const dir = await boxes();
+    expect((await run(dir, about("crate.js", "new Subject() captures b -> b.n === 2", "subject.ts"))).exitCode).toBe(1);
+  });
+});

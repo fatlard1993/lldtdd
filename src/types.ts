@@ -123,6 +123,7 @@ export interface TestGroup {
   beforeAll?: string;
   method?: string;
   modulePath?: string;        // resolved absolute path; overrides suite.modulePath for this group
+  constructorModulePath?: string; // where modulePath's default class is defined
   moduleIsDefaultCrud?: boolean; // when true, use default import for modulePath
   mockHttp?: unknown;         // HTTP mock response -- wraps group tests in withMockFetch
   cases: TestCase[];

@@ -102,6 +102,15 @@ function moduleAlias(path: string): string {
   return stem.charAt(0).toUpperCase() + stem.slice(1).replace(/[-_](.)/g, (_, c) => c.toUpperCase());
 }
 
+// Two files can share a stem (`songs/index.js`, `albums/index.js`), and one may be called `subject.ts`.
+// Each takes a name nothing else has, or its claims would run against the other module.
+function freeAlias(path: string, taken: string[]): string {
+  const stem = moduleAlias(path);
+  let alias = stem;
+  for (let n = 2; taken.includes(alias); n++) alias = `${stem}${n}`;
+  return alias;
+}
+
 // Emits `import <spec> from "path";` when path is set and exists on disk -- the shape behind
 // every side-channel import generated code can reach (_SubjectCtor, _database, _Companion,
 // per-entity FK imports, primaryAction, _PipelineStage...). Returns whether it imported,
@@ -210,7 +219,14 @@ function generateTestFile(suite: TestSuite): string {
   aliasMap.set(suite.modulePath, "Subject");
   for (const group of suite.groups) {
     const path = group.modulePath;
-    if (path && !aliasMap.has(path)) aliasMap.set(path, moduleAlias(path));
+    if (path && !aliasMap.has(path)) aliasMap.set(path, freeAlias(path, [...aliasMap.values()]));
+  }
+
+  // The default class of each other module a group is about, under a name of its own
+  const ctorAliases = new Map<string, string>();
+  for (const group of suite.groups) {
+    const path = group.constructorModulePath;
+    if (path && existsSync(path) && !ctorAliases.has(path)) ctorAliases.set(path, `_SubjectCtor${ctorAliases.size + 2}`);
   }
 
   // DOM-component suites (constructor classes with a `.elem`) need a real `document` -- register
@@ -238,6 +254,7 @@ function generateTestFile(suite: TestSuite): string {
   // reference as `_Companion` -- for modules under test that are generic over another module
   // rather than being directly constructible themselves.
   pushImport(lines, suite.companionModulePath, "default", "_Companion");
+  for (const [path, alias] of ctorAliases) pushImport(lines, path, "default", alias);
 
   // Emit the runtime import once, from one place. Gated to the database-lifecycle branches it was
   // unreachable for a suite needing a runtime helper without a database (spy claims via
@@ -319,7 +336,7 @@ function generateTestFile(suite: TestSuite): string {
     lines.push(``);
     for (const group of suite.groups) {
       const alias = (group.modulePath && aliasMap.get(group.modulePath)) ?? "Subject";
-      lines.push(...generateGroup(group, "  ", alias));
+      lines.push(...constructingOwnClass(group, alias, ctorAliases, generateGroup(group, "  ", alias)));
     }
   } else {
     // Standard namespace import for the primary module
@@ -381,7 +398,9 @@ function generateTestFile(suite: TestSuite): string {
       // Lifecycle calls (beforeAll/beforeEach) belong to the primary module even for override groups.
       // When inline lifecycle is active, skip per-group beforeAll/beforeEach for the primary lifecycle.
       const lifecycleAlias = group.modulePath ? primaryAlias : alias;
-      lines.push(...generateGroup(group, "  ", alias, lifecycleAlias, hasInlineLifecycle, hasSubjectCtor));
+      const ownsCtor = alias === "Subject" ? hasSubjectCtor : ctorAliases.has(group.constructorModulePath ?? "");
+      const generated = generateGroup(group, "  ", alias, lifecycleAlias, hasInlineLifecycle, ownsCtor);
+      lines.push(...constructingOwnClass(group, alias, ctorAliases, generated));
     }
   }
 
@@ -471,6 +490,15 @@ function generateGroup(group: TestGroup, indent: string, subjectAlias = "Subject
 
   lines.push(`${indent}});`);
   return lines;
+}
+
+// Generated code constructs `_SubjectCtor`, the document's own class. In a group about another module that
+// would be the wrong one, and a claim about this module would pass or fail on the other's behaviour. With no
+// default class to construct, it reaches for the missing default and fails by that name.
+function constructingOwnClass(group: TestGroup, alias: string, ctorAliases: Map<string, string>, lines: string[]): string[] {
+  if (alias === "Subject") return lines;
+  const own = ctorAliases.get(group.constructorModulePath ?? "") ?? `(${alias} as any).default`;
+  return lines.map(line => line.replace(/\b_SubjectCtor\b/g, own));
 }
 
 // Inspect code is written against `Subject`, the module its claim is about. In a `**module:**` group that
