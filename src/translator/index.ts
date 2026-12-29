@@ -110,12 +110,16 @@ export async function translate(doc: LLDDocument, opts: ExecutionOptions = {}): 
   // AST facts enriches the translator with implementation semantics. doc.root carries the same
   // containment boundary the parser applied to the module pointer, so transitively-read imports
   // cannot escape the project.
-  const astFacts = await extractFacts(doc.module, opts, doc.root);
+  const read = new Map<string, ReturnType<typeof extractFacts>>();
+  const factsOf = (path: string) => {
+    if (!read.has(path)) read.set(path, extractFacts(path, opts, doc.root));
+    return read.get(path)!;
+  };
+  const astFacts = await factsOf(doc.module);
 
   for (const group of doc.groups) {
-    const groupFacts = group.moduleOverride
-      ? (await extractFacts(group.moduleOverride, opts, doc.root)) ?? astFacts
-      : astFacts;
+    const overrideFacts = group.moduleOverride ? await factsOf(group.moduleOverride) : null;
+    const groupFacts = overrideFacts ?? astFacts;
     const cases = await translateGroup(group, groupFacts, group.moduleOverride ?? doc.module);
 
     // Try to resolve the group method from __lld_api description → inline derivation
@@ -125,9 +129,6 @@ export async function translate(doc: LLDDocument, opts: ExecutionOptions = {}): 
       ? await getModuleInfo(group.moduleOverride, opts)
       : moduleInfo;
     // Use __lld_api if present, otherwise fall back to AstFacts-derived vocabulary
-    const overrideFacts = group.moduleOverride
-      ? (await extractFacts(group.moduleOverride, opts, doc.root))
-      : null;
     const effectiveApi = effectiveModuleInfo.api
       ?? (group.moduleOverride ? overrideFacts?.derivedApi : astFacts?.derivedApi);
     let methodResolved = false;

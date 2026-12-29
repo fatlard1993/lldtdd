@@ -9,9 +9,10 @@
 // collector they are handed, so downstream can tell "your claim is vague" from "our parser
 // gave up" -- pure silence here made those indistinguishable.
 
-import { Project, SyntaxKind } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
 import type { FunctionComplexity, TextTransformerFn, DegradedExtraction } from "./types.ts";
 import { resolveReExportedSources } from "./moduleResolution.ts";
+import { readStructure, readTypes } from "./readSource.ts";
 
 const reasonOf = (err: unknown): string => err instanceof Error ? err.message : String(err);
 
@@ -48,12 +49,7 @@ function cyclomaticComplexity(node: any): number {
 export function extractComplexity(source: string, isJs: boolean): FunctionComplexity[] {
   if (source.length > 50_000) return []; // skip large files to avoid stack overflow
   try {
-  const project = new Project({
-    skipAddingFilesFromTsConfig: true,
-    useInMemoryFileSystem: true,
-    compilerOptions: isJs ? { allowJs: true, checkJs: false } : {},
-  });
-  const sf = project.createSourceFile(isJs ? "module.js" : "module.ts", source);
+  const sf = readStructure(source, isJs ? "js" : "ts");
   const results: FunctionComplexity[] = [];
   const seen = new Set<string>();
 
@@ -92,12 +88,7 @@ export function extractComplexity(source: string, isJs: boolean): FunctionComple
 export function buildLocalCallGraph(source: string, isJs: boolean): Record<string, string[]> {
   if (source.length > 50_000) return {}; // skip large files to avoid stack overflow
   try {
-  const project = new Project({
-    skipAddingFilesFromTsConfig: true,
-    useInMemoryFileSystem: true,
-    compilerOptions: isJs ? { allowJs: true, checkJs: false } : {},
-  });
-  const sf = project.createSourceFile(isJs ? "module.js" : "module.ts", source);
+  const sf = readStructure(source, isJs ? "js" : "ts");
 
   // Collect all local function names
   const localNames = new Set<string>();
@@ -161,9 +152,7 @@ export function extractTextTransformerFunctions(
 
   const result: Record<string, TextTransformerFn> = {};
   try {
-    const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true,
-      compilerOptions: isJs ? { allowJs: true, checkJs: false } : {} });
-    const sf = project.createSourceFile(isJs ? "m.js" : "m.ts", source);
+    const sf = readTypes(source, isJs ? "js" : "ts");
     for (const fn of sf.getFunctions()) {
       if (!fn.isExported()) continue;
       const params = fn.getParameters();
@@ -212,8 +201,7 @@ export function extractComparatorFunctions(
   if (isJs) return {};
   const result: Record<string, { realFunctionName: string; syntheticBefore: unknown; syntheticAfter: unknown }> = {};
   try {
-  const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
-  const sf = project.createSourceFile("m.ts", source);
+  const sf = readTypes(source, "ts");
 
   for (const fn of sf.getFunctions()) {
     if (!fn.isExported()) continue;
@@ -307,8 +295,7 @@ export function extractFunctionTypeChains(
 
   // Collect function signatures from a source string
   const collectSignatures = (src: string) => {
-    const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
-    const sf = project.createSourceFile("m.ts", src);
+    const sf = readTypes(src, "ts");
     const producerOf = new Map<string, string>();
     const consumerOf = new Map<string, string>();
     for (const fn of sf.getFunctions()) {
@@ -392,12 +379,7 @@ export function extractFunctionTypeChains(
 
 export function generateApiFromTypes(source: string, isJs: boolean): string {
   try {
-    const project = new Project({
-      skipAddingFilesFromTsConfig: true,
-      useInMemoryFileSystem: true,
-      compilerOptions: isJs ? { allowJs: true, checkJs: false } : {},
-    });
-    const sf = project.createSourceFile(isJs ? "module.js" : "module.ts", source);
+    const sf = readTypes(source, isJs ? "js" : "ts");
     const lines: string[] = [];
 
     const addEntry = (name: string, params: string, returnType: string, description: string) => {
@@ -451,12 +433,7 @@ export function extractForeignKeysFromTypes(
 ): Record<string, string> {
   const fks: Record<string, string> = {};
   try {
-    const project = new Project({
-      skipAddingFilesFromTsConfig: true,
-      useInMemoryFileSystem: true,
-      compilerOptions: isJs ? { allowJs: true, checkJs: false } : {},
-    });
-    const sf = project.createSourceFile(isJs ? "module.js" : "module.ts", source);
+    const sf = readTypes(source, isJs ? "js" : "ts");
 
     for (const iface of sf.getInterfaces()) {
       for (const prop of iface.getProperties()) {

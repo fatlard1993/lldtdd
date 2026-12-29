@@ -1,7 +1,8 @@
 import { existsSync } from "fs";
 import { readFile } from "fs/promises";
-import { Project, SyntaxKind, type SourceFile } from "ts-morph";
+import { SyntaxKind, type SourceFile } from "ts-morph";
 import { inspectModule } from "./inspect.ts";
+import { readStructure } from "./ast/readSource.ts";
 
 export interface InferenceResult {
   method: string;
@@ -68,12 +69,7 @@ async function readModuleInfo(modulePath: string): Promise<ModuleInfo | null> {
 
   const isJs = /\.[cm]?js$/.test(modulePath);
   try {
-    const project = new Project({
-      skipAddingFilesFromTsConfig: true,
-      useInMemoryFileSystem: true,
-      compilerOptions: isJs ? { allowJs: true, checkJs: false } : {},
-    });
-    const sf = project.createSourceFile(isJs ? "module.js" : "module.ts", source);
+    const sf = readStructure(source, isJs ? "js" : "ts");
     const exports = new Set<string>();
 
     for (const fn of sf.getFunctions()) {

@@ -7,10 +7,11 @@
  * Uses ts-morph for accurate AST traversal. Logic ported from ctx-semantic-diff.
  */
 
-import { Project, SyntaxKind } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
 import { readFile } from "fs/promises";
 import { existsSync } from "fs";
 import { execFileSync } from "child_process";
+import { readTypes } from "./ast/readSource.ts";
 
 // ── Signature extraction ──────────────────────────────────────────────
 
@@ -58,14 +59,7 @@ function sigOf(fn: any): FunctionSig {
 }
 
 function extractAll(source: string, ext = "ts"): Record<string, FunctionSig> {
-  const isJs = ["js", "jsx", "mjs"].includes(ext);
-  const project = new Project({
-    skipAddingFilesFromTsConfig: true,
-    useInMemoryFileSystem: true,
-    compilerOptions: isJs ? { allowJs: true, checkJs: false } : {},
-  });
-  const label = `module.${ext}`;
-  const sf = project.createSourceFile(label, source);
+  const sf = readTypes(source, ext);
   const sigs: Record<string, FunctionSig> = {};
 
   for (const fn of sf.getFunctions()) {
