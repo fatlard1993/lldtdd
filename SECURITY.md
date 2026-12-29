@@ -29,6 +29,11 @@ through a climbing `../` import chain or a committed symlink. The pre-push hook 
 only and deliberately refuses `--execute`, so checking out someone else's branch and pushing does
 not execute their document's code.
 
+Mutants run in a throwaway copy of the project, so that code broken on purpose can't write over the
+real files. That protects against accidents and is not a sandbox: a mutant has your permissions, your
+environment and your network, and reaches your home folder, any absolute path and any service it
+connects to. [Where a mutant runs](docs/commands.md#where-a-mutant-runs) lists what the copy covers.
+
 ## The gap: the executing verb is the default
 
 The bare command `lldtdd` (no arguments) is `lldtdd run`, and `run` executes. Nothing in the tool

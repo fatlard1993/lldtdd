@@ -90,6 +90,23 @@ behavior, and `lld/fixtures/weak.lld.md` is that case in miniature.
 - a mutant that fails to load has not been caught by anything; reporting it as caught would claim strength the run has no evidence for, so it is tracked on its own
   - runDocumentWithMutations("lld/fixtures/weak.lld.md") captures r → r.erroredMutations === 0
 
+## A mutant never runs in the project
+
+**method:** `runDocumentWithMutations`
+
+A mutant is the module with something wrong in it, and what goes wrong may be where it saves. Run in the
+project, one of them writes over a real file, and cleaning up afterwards can't bring that back. Each runs
+in a throwaway copy instead, which costs a second or so to make.
+
+A copy is not quite the project: it has no `.git`, for one. Claims that hold only in the project itself
+would fail in the copy for every mutant, and each would be scored as caught, so they are tried there
+unchanged first.
+
+- a document whose claims fail in an unchanged copy has no mutants run, and is counted as unmeasured rather than strong
+  - runDocumentWithMutations("lld/fixtures/in-place.lld.md") captures r → r.passed === 1 && r.unmutated === 1
+- that is the tool's limit and not a false claim, so the run still passes
+  - runDocumentWithMutations("lld/fixtures/in-place.lld.md") captures r → r.exitCode === 0
+
 ## Drift is checked as part of every run
 
 **method:** `runDocument`

@@ -1,13 +1,14 @@
 // Files lldtdd writes into someone else's working tree, and getting rid of them.
 //
-// A `finally` covers a thrown runner but not a signal, so a Ctrl-C mid-run can strand a mutated
-// copy of the user's source in their source tree. Naming the file recognisably and gitignoring it
+// A `finally` covers a thrown runner but not a signal, so a Ctrl-C mid-run can strand a generated
+// file in the user's source tree. Naming the file recognisably and gitignoring it
 // makes a leak survivable rather than impossible, and .gitignore does not reach the npm tarball,
 // where `files: ["src"]` is an allowlist: an orphan can ship in a real `bun pm pack`.
 //
-// There are two writers: the mutation pass, and DOM-component suites, whose generated test lives
-// inside the project tree so it can reach node_modules. The cleanup mechanism lives here, once,
-// and both writers register with it, so a fix to one path cannot leave the other uncovered.
+// The writer is a DOM-component suite, whose generated test lives inside the project tree so it can
+// reach node_modules. Mutants run in a copy outside it (projectCopy.ts), which is hundreds of megabytes
+// and is removed from here too. The cleanup mechanism lives here, once, and every writer registers with
+// it, so a fix to one path cannot leave the other uncovered.
 //
 // For a tool whose pitch is that it never touches production code, leaving files behind is the wrong
 // failure mode.
@@ -75,6 +76,11 @@ export function untrackTempFile(path: string): void {
 export function trackTempDir(dir: string): void {
   installCleanupOnce();
   liveDirs.add(dir);
+}
+
+/** Stop tracking a directory the normal cleanup already removed. */
+export function untrackTempDir(dir: string): void {
+  liveDirs.delete(dir);
 }
 
 /** Track a child process to kill before exiting.

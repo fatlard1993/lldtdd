@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeAll } from "bun:test";
 import { mkdtemp, writeFile, readdir } from "fs/promises";
 import { tmpdir } from "os";
-import { join } from "path";
-import { buildMutations, runMutations, summarizeMutations } from "./mutate.ts";
+import { basename, join } from "path";
+import { buildMutations, runMutations, suiteRunner, summarizeMutations } from "./mutate.ts";
 import { translate } from "./translator/index.ts";
 import { synthesize } from "./synthesis/index.ts";
-import { runSuite } from "./bunRunner.ts";
 import { parseFile } from "./parser.ts";
 import type { RunResult } from "./types.ts";
+import type { MutantRunner } from "./mutate.ts";
 import { warmTsMorph, WARMUP_TIMEOUT_MS } from "./testWarmup.ts";
 
 beforeAll(warmTsMorph, WARMUP_TIMEOUT_MS);
@@ -31,6 +31,10 @@ const runResult = (over: Partial<RunResult> = {}): RunResult => ({
   suiteName: "s", modulePath: "m", passed: 0, failed: 0, pending: 0, indirect: 0, shallow: 0, cases: [], duration: 1, ...over,
 });
 
+/** A runner that answers the same for every mutant, and passes the module as it is. */
+const mutantsGive = (result: RunResult): MutantRunner => async path =>
+  basename(path).startsWith(".lldtdd-mut-") ? result : runResult({ passed: 1 });
+
 async function moduleWithRelativeImport(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "lldtdd-mut-"));
   await writeFile(join(dir, "helper.ts"), "export const LIMIT = 3;\n");
@@ -47,7 +51,7 @@ async function moduleWithRelativeImport(): Promise<string> {
 describe("runMutations -- outcome classification", () => {
   it("does not report a mutant that never loaded as killed", async () => {
     const mod = await moduleWithRelativeImport();
-    const results = await runMutations(mod, async () => runResult({ failed: 3, crashed: true }));
+    const { results } = await runMutations(mod, mutantsGive(runResult({ failed: 3, crashed: true })));
 
     expect(results.length).toBeGreaterThan(0);
     expect(results.every(r => r.outcome === "errored")).toBe(true);
@@ -58,55 +62,72 @@ describe("runMutations -- outcome classification", () => {
 
   it("treats a run where no test executed as errored, not as a kill", async () => {
     const mod = await moduleWithRelativeImport();
-    const results = await runMutations(mod, async () => runResult());
+    const { results } = await runMutations(mod, mutantsGive(runResult()));
+    expect(results.length).toBeGreaterThan(0);
     expect(results.every(r => r.outcome === "errored")).toBe(true);
   });
 
   it("reports a mutant no claim noticed as survived", async () => {
     const mod = await moduleWithRelativeImport();
-    const results = await runMutations(mod, async () => runResult({ passed: 2 }));
+    const { results } = await runMutations(mod, mutantsGive(runResult({ passed: 2 })));
+    expect(results.length).toBeGreaterThan(0);
     expect(results.every(r => r.outcome === "survived")).toBe(true);
   });
 
   it("reports a mutant some claim caught as killed", async () => {
     const mod = await moduleWithRelativeImport();
-    const results = await runMutations(mod, async () => runResult({ passed: 1, failed: 1 }));
+    const { results } = await runMutations(mod, mutantsGive(runResult({ passed: 1, failed: 1 })));
+    expect(results.length).toBeGreaterThan(0);
     expect(results.every(r => r.outcome === "killed")).toBe(true);
   });
 
-  it("writes each mutant beside the original so relative imports resolve", async () => {
+  it("writes each mutant beside what it imports, and not in the project", async () => {
     const mod = await moduleWithRelativeImport();
     const dir = join(mod, "..");
-    let sawMutantInSourceDir = false;
+    const seen: string[][] = [];
 
     await runMutations(mod, async path => {
-      // The mutant must sit in the module's own directory. In the OS temp directory its
-      // `./helper.ts` import has nothing to resolve against and it cannot load at all.
-      if (path.startsWith(dir)) sawMutantInSourceDir = true;
-      return runResult({ passed: 1, failed: 1 });
+      seen.push((await readdir(join(path, ".."))).map(f => f.startsWith(".lldtdd-mut-") ? "mutant" : f).sort());
+      expect(path.startsWith(dir)).toBe(false);
+      expect((await readdir(dir)).sort()).toEqual(["helper.ts", "subject.ts"]);
+      return runResult({ passed: 1 });
     });
 
-    expect(sawMutantInSourceDir).toBe(true);
-    // ...and every one is cleaned up again, leaving only the two files we created.
-    expect((await readdir(dir)).sort()).toEqual(["helper.ts", "subject.ts"]);
+    expect(seen).toContainEqual(["helper.ts", "mutant", "subject.ts"]);
+  });
+
+  it("tries the unchanged claims again before giving up on them", async () => {
+    const mod = await moduleWithRelativeImport();
+    const failingFirst = (times: number): MutantRunner => async path => {
+      if (basename(path).startsWith(".lldtdd-mut-")) {
+        await Bun.sleep(50); // so the others look whether to go on between the two tries
+        return runResult({ passed: 1, failed: 1 });
+      }
+      if (times-- > 0) return runResult({ failed: 1 });
+      await Bun.sleep(300);
+      return runResult({ passed: 1 });
+    };
+
+    const flaky = await runMutations(mod, failingFirst(1));
+    expect(flaky.blocked).toBeUndefined();
+    // A mutant nobody ran is a hole, which only a spread turns into something to look at.
+    expect([...flaky.results].every(r => r?.outcome === "killed")).toBe(true);
+    expect((await runMutations(mod, failingFirst(2))).blocked).toContain("fail in the copy");
   });
 
   it("returns nothing for a module that does not exist", async () => {
-    expect(await runMutations("/nonexistent/module.ts", async () => runResult())).toEqual([]);
+    expect(await runMutations("/nonexistent/module.ts", async () => runResult())).toEqual({ results: [] });
   });
 
   /**
-   * The mutant sits in the user's own source directory, so anything that strands one leaves a
-   * mutated copy of their code behind. The per-mutant `finally` covers a throwing runner but not
-   * a signal, and Ctrl-C during the mutation pass is the ordinary way a user ends a slow run --
-   * two orphans from an interrupted run were found in this repo's src/, and both shipped inside a
-   * real `bun pm pack` tarball, because .gitignore does not reach an npm `files` allowlist.
+   * A copy of the project can be hundreds of megabytes, and Ctrl-C during the mutation pass is the
+   * ordinary way a user ends a slow run.
    *
    * Run out-of-process because that is the only place a signal means anything. The runner never
-   * resolves, which parks the pass with a mutant on disk -- exactly the window `finally` misses.
+   * resolves, which parks the pass with a copy on disk.
    * Its timer stands in for the suite a real runner waits on: with nothing pending, Bun 1.5 exits.
    */
-  it("removes the mutant when the process is interrupted mid-run", async () => {
+  it("removes the copy when the process is interrupted mid-run", async () => {
     const dir = await mkdtemp(join(tmpdir(), "lldtdd-sig-"));
     const mod = join(dir, "subject.ts");
     await writeFile(mod, "export const eq = (a: number, b: number) => a === b;\n");
@@ -117,13 +138,16 @@ describe("runMutations -- outcome classification", () => {
       `await runMutations(${JSON.stringify(mod)}, () => new Promise(() => { setInterval(() => {}, 1000); }));`,
     ].join("\n"));
 
-    const orphans = async () => (await readdir(dir)).filter(f => f.startsWith(".lldtdd-mut-"));
-    const proc = Bun.spawn(["bun", "run", driver], { stdout: "ignore", stderr: "ignore" });
+    const temp = await mkdtemp(join(tmpdir(), "lldtdd-sig-temp-"));
+    const orphans = async () => (await readdir(temp)).filter(f => f.startsWith("lldtdd-copy-"));
+    const proc = Bun.spawn(["bun", "run", driver], {
+      stdout: "ignore", stderr: "ignore", env: { ...process.env, TMPDIR: temp },
+    });
 
     for (let i = 0; i < 200 && (await orphans()).length === 0; i++) await Bun.sleep(25);
-    // Assert the window actually opened, so a setup that never wrote a mutant cannot pass by
+    // Assert the window actually opened, so a setup that never made a copy cannot pass by
     // finding nothing to clean up.
-    expect((await orphans()).length).toBe(1);
+    expect((await orphans()).length).toBeGreaterThan(0);
 
     proc.kill("SIGINT");
     await proc.exited;
@@ -229,8 +253,7 @@ describe("runMutations -- a real mutant, killed by a real claim", () => {
       "- double(2) -> 4\n- double(3) -> 6\n- double(0) -> 0\n");
 
     const suite = await synthesize(await translate(await parseFile(docPath, dir), { execute: true }));
-    const results = await runMutations(modulePath, mutatedPath =>
-      runSuite({ ...suite, modulePath: mutatedPath, substitutedFor: suite.modulePath }));
+    const { results } = await runMutations(modulePath, suiteRunner(suite));
     const summary = summarizeMutations(results);
 
     expect(summary.total).toBeGreaterThan(0);   // mutants were actually generated

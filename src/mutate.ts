@@ -9,13 +9,14 @@
  * lldtdd doesn't depend on external tooling that may change.
  */
 
-import { readFile, writeFile, unlink } from "fs/promises";
+import { readFile, writeFile } from "fs/promises";
 import { existsSync } from "fs";
 import { join, dirname, extname } from "path";
 import { randomUUID } from "crypto";
 import { availableParallelism } from "os";
-import { trackTempFile, untrackTempFile } from "./tempFiles.ts";
-import type { RunResult } from "./types.ts";
+import { runSuite } from "./bunRunner.ts";
+import { ProjectCopies, type Place, type ProjectCopy } from "./projectCopy.ts";
+import type { RunResult, TestSuite } from "./types.ts";
 
 export interface Mutation {
   description: string;
@@ -269,8 +270,7 @@ export function summarizeMutations(results: MutationResult[]) {
  *  was invisible to this project's own suite because the modules it mutates import only Node
  *  builtins and type-only siblings, which are erased before runtime.
  *
- *  The name is dotted and prefixed so a leaked file after a hard kill is recognisable and is
- *  covered by .gitignore. */
+ *  Beside the original means beside it in a copy of the project, never in the project. */
 function mutantPathFor(implementationPath: string): string {
   return join(
     dirname(implementationPath),
@@ -300,18 +300,46 @@ const MUTATION_CONCURRENCY = (() => {
   return Math.max(1, Math.min(4, Math.floor(cores / 2)));
 })();
 
+/** Runs a suite against a mutant at `path`, in the copy that holds it. */
+export type MutantRunner = (path: string, place: Place) => Promise<RunResult>;
+
+export const suiteRunner = (suite: TestSuite): MutantRunner => (path, place) =>
+  runSuite({ ...suite, modulePath: path, substitutedFor: suite.modulePath }, place);
+
+export interface MutationRun {
+  results: MutationResult[];
+  /** Why no mutant was run, when there were some to run. No results is otherwise a module with nothing in
+   *  it to mutate, and the two must not read alike. */
+  blocked?: string;
+}
+
+/** Why the claims can't be measured in a copy, if they can't. Claims that fail there with nothing changed
+ *  would fail for every mutant too, and each would be scored as caught. */
+function notMeasurable(unmutated: RunResult, copy: ProjectCopy): string | undefined {
+  const ran = !unmutated.crashed && unmutated.passed + unmutated.failed + unmutated.shallow > 0;
+  if (ran && unmutated.failed === 0) return undefined;
+  const what = ran
+    ? `${unmutated.failed} claim(s) that hold in the project fail in the copy of it that mutants run in`
+    : "the module doesn't load in the copy of the project that mutants run in";
+  const missing = copy.leftOut.length === 0 ? "" :
+    `; the copy leaves out ${copy.leftOut.slice(0, 3).join(", ")}${copy.leftOut.length > 3 ? ` and ${copy.leftOut.length - 3} more` : ""}`;
+  return `${what}${missing}`;
+}
+
 export async function runMutations(
   implementationPath: string,
-  testRunner: (path: string) => Promise<RunResult>
-): Promise<MutationResult[]> {
-  if (!existsSync(implementationPath)) return [];
+  testRunner: MutantRunner,
+  shared?: ProjectCopies
+): Promise<MutationRun> {
+  if (!existsSync(implementationPath)) return { results: [] };
 
   const source = await readFile(implementationPath, "utf-8");
   const mutations = buildMutations(source);
+  if (mutations.length === 0) return { results: [] };
   const sourceLines = source.split("\n");
 
-  /** Probes one mutant. Independent of every other mutant: its own file, its own subprocess. */
-  const probe = async ({ mutation, mutated }: typeof mutations[number]): Promise<MutationResult> => {
+  /** Probes one mutant, in a copy that no other mutant's writes are left in. */
+  const probe = async ({ mutation, mutated }: typeof mutations[number], copy: ProjectCopy): Promise<MutationResult> => {
     const lineMatch = mutation.description.match(/^line (\d+):/);
     const lineIdx = lineMatch ? parseInt(lineMatch[1]) - 1 : -1;
     const sourceLine = lineIdx >= 0 ? sourceLines[lineIdx]?.trim() : undefined;
@@ -320,14 +348,14 @@ export async function runMutations(
     // A fresh path per mutant means Bun's cross-process transpilation cache has no prior entry,
     // so the subprocess always compiles and runs the mutated content. It also makes concurrent
     // probes independent -- no two mutants ever contend for the same file.
-    const mutantPath = mutantPathFor(implementationPath);
-    trackTempFile(mutantPath);
+    await copy.restore();
+    const mutantPath = mutantPathFor(copy.within(implementationPath));
     await writeFile(mutantPath, mutated);
 
     let outcome: MutationOutcome;
     let uncoveredBy: string[] = [];
     try {
-      const result = await testRunner(mutantPath);
+      const result = await testRunner(mutantPath, copy);
 
       if (result.crashed || (result.passed === 0 && result.failed === 0)) {
         // The mutant never ran. We have learned nothing about the claims, and saying otherwise
@@ -354,9 +382,6 @@ export async function runMutations(
     } catch {
       // The runner itself threw -- same epistemic position as a crashed mutant.
       outcome = "errored";
-    } finally {
-      await unlink(mutantPath).catch(() => {});
-      untrackTempFile(mutantPath);
     }
 
     return { description: mutation.description, outcome, sourceLine, functionName, uncoveredBy };
@@ -366,14 +391,28 @@ export async function runMutations(
   // which probe finishes first. Callers key advisory output off this order.
   const results: MutationResult[] = new Array(mutations.length);
   let next = 0;
-  const worker = async () => {
-    for (let i = next++; i < mutations.length; i = next++) {
-      results[i] = await probe(mutations[i]);
+  let blocked: string | undefined;
+  const copies = shared ?? new ProjectCopies();
+  const worker = async (first: boolean) => copies.use(implementationPath, async copy => {
+    if (first) {
+      const unmutated = async () => {
+        await copy.restore();
+        return notMeasurable(await testRunner(copy.within(implementationPath), copy), copy);
+      };
+      // Twice before giving up: a claim that waits on a clock can miss once on a busy machine.
+      blocked = await unmutated() && await unmutated();
     }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(MUTATION_CONCURRENCY, mutations.length) }, worker)
+    for (let i = next++; i < mutations.length && !blocked; i = next++) {
+      results[i] = await probe(mutations[i], copy);
+    }
+  });
+  const workers = await Promise.allSettled(
+    Array.from({ length: Math.min(MUTATION_CONCURRENCY, mutations.length) }, (_, i) => worker(i === 0))
   );
+  if (!shared) await copies.remove();
+  for (const w of workers) {
+    if (w.status === "rejected") blocked ??= `the project could not be copied: ${w.reason instanceof Error ? w.reason.message : w.reason}`;
+  }
 
-  return results;
+  return blocked ? { results: [], blocked } : { results };
 }

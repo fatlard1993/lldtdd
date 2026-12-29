@@ -98,14 +98,7 @@ Add a run to CI beside your tests. With no pattern, it finds every `.lld.md` in 
 bunx lldtdd run
 ```
 
-Add these two to your `.gitignore`. Both are cleaned up when a run ends, Ctrl-C included, but a `SIGKILL` or a power cut can strand one:
-
-```
-.lldtdd-mut-*
-.lldtdd-tmp/
-```
-
-If a document describes DOM component classes, add `@happy-dom/global-registrator` as well: they need a real `document`. Nothing else is needed.
+If a document describes DOM component classes, add `@happy-dom/global-registrator`: they need a real `document`. Their tests are written to `.lldtdd-tmp/` in your project while they run, so add that to your `.gitignore`. It is removed when a run ends, Ctrl-C included, but a `SIGKILL` or a power cut can strand it. Nothing else is needed.
 
 ## Where to go next
 

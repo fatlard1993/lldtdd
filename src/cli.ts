@@ -10,7 +10,7 @@ import { suggestFile, applyInferences } from "./suggest.ts";
 import { parseFile } from "./parser.ts";
 import { extractFacts } from "./ast/index.ts";
 import { detectDrift, hasDriftBaseline } from "./drift.ts";
-import { runMutations, summarizeMutations } from "./mutate.ts";
+import { runMutations, suiteRunner, summarizeMutations } from "./mutate.ts";
 import { translate } from "./translator/index.ts";
 import { runSuite } from "./bunRunner.ts";
 import { runAndCheck, findDocuments, noneFound, printUnread, NoSuchDocument } from "./run.ts";
@@ -310,9 +310,6 @@ async function main() {
       const { synthesize } = await import("./synthesis/index.ts");
       const suite = await synthesize(await translate(doc, { execute: true }));
 
-      const testRunner = async (mutatedPath: string) =>
-        runSuite({ ...suite, modulePath: mutatedPath, substitutedFor: suite.modulePath });
-
       // Mutation testing measures the claims, so there have to be claims that run. Against an
       // all-pending document every mutant trivially "survives" -- not because the claims are weak
       // but because there are none, and reporting that as a mutation score would be noise
@@ -331,7 +328,11 @@ async function main() {
         break;
       }
 
-      const results = await runMutations(modulePath, testRunner);
+      const { results, blocked } = await runMutations(modulePath, suiteRunner(suite));
+      if (blocked) {
+        console.log(`No mutant was run: ${blocked}.`);
+        process.exit(1);
+      }
 
       for (const r of results) {
         const icon = r.outcome === "survived" ? "🔴 SURVIVED"

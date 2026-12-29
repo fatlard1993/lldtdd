@@ -19,10 +19,11 @@ import { existsSync, statSync } from "fs";
 import { execSync } from "child_process";
 import { parse, parseFile } from "./parser.ts";
 import { detectDrift, hasDriftBaseline } from "./drift.ts";
-import { runMutations, summarizeMutations } from "./mutate.ts";
+import { runMutations, suiteRunner, summarizeMutations } from "./mutate.ts";
 import { translate } from "./translator/index.ts";
 import { findBrowser } from "./browser.ts";
 import { runSuite } from "./bunRunner.ts";
+import { ProjectCopies } from "./projectCopy.ts";
 import type { CaseStatus, CaseResult, LLDDocument, RunResult, TestCase } from "./types.ts";
 
 // Color helpers -- disabled when NO_COLOR is set or stdout is not a TTY
@@ -84,15 +85,33 @@ export interface RunOutcome {
    *  survivors because they are a different fact: a survivor means the claims are weak, an
    *  errored mutant means the probe itself did not happen. */
   erroredMutations: number;
+  /** Documents whose mutants could not be run at all, so no survivors there is not good news. */
+  unmutated: number;
   hadDrift: boolean;
   exitCode: 0 | 1;
 }
+
+interface RunOptions { verbose?: boolean; silent?: boolean; mutate?: boolean; failOnPending?: boolean; failOnWeak?: boolean }
 
 /** Runs the pipeline on a pre-built list of {doc, lldFile} pairs. Core of runAndCheck. */
 async function runDocs(
   items: Array<{ doc: LLDDocument; lldFile: string }>,
   cwd: string,
-  opts: { verbose?: boolean; silent?: boolean; mutate?: boolean; failOnPending?: boolean; failOnWeak?: boolean } = {}
+  opts: RunOptions = {}
+): Promise<RunOutcome> {
+  const copies = new ProjectCopies();
+  try {
+    return await runEach(items, cwd, opts, copies);
+  } finally {
+    await copies.remove();
+  }
+}
+
+async function runEach(
+  items: Array<{ doc: LLDDocument; lldFile: string }>,
+  cwd: string,
+  opts: RunOptions,
+  copies: ProjectCopies
 ): Promise<RunOutcome> {
   const verbose = opts.verbose ?? false;
   const changedFiles = gitChangedFiles(cwd);
@@ -103,6 +122,7 @@ async function runDocs(
   let totalShallow = 0;
   let totalSurvivedMutations = 0;
   let totalErroredMutations = 0;
+  let unmutated = 0;
   let totalUnread = 0;
   let browserGatedPending = 0;
   let hadDrift = false;
@@ -267,16 +287,17 @@ async function runDocs(
     // against, and mutation is exactly what exposes that they catch nothing.
     if (mutationWanted && r.failed === 0 && (r.passed + r.shallow) > 0 && r.modulePath && existsSync(r.modulePath) && file) {
       const mutSuite = await translate(doc, { execute: true }); // reuse already-parsed doc
-      const testRunner = async (mutatedPath: string) =>
-        runSuite({ ...mutSuite, modulePath: mutatedPath, substitutedFor: mutSuite.modulePath });
       const rel = r.modulePath.replace(cwd + "/", "");
-      const mutations = await runMutations(r.modulePath, testRunner);
+      const { results: mutations, blocked } = await runMutations(r.modulePath, suiteRunner(mutSuite), copies);
       const { survived, errored, clean } = summarizeMutations(mutations);
 
       totalSurvivedMutations += survived.length;
       totalErroredMutations  += errored.length;
+      if (blocked) unmutated++;
 
-      if (!opts.silent) {
+      if (!opts.silent && blocked) {
+        console.log(`  ${c.yellow("!")} ${c.dim("mutations")}  ${c.dim("·")}  ${c.yellow("not run")}${c.dim(`: ${blocked}`)}`);
+      } else if (!opts.silent) {
         const notes = [
           survived.length > 0 ? c.yellow(`${survived.length} survived`) : null,
           errored.length  > 0 ? c.yellow(`${errored.length} could not run`) : null,
@@ -412,6 +433,7 @@ async function runDocs(
     unread: totalUnread,
     survivingMutations: totalSurvivedMutations,
     erroredMutations: totalErroredMutations,
+    unmutated,
     hadDrift,
     exitCode: (failed ? 1 : 0) as 0 | 1,
   };
@@ -486,7 +508,7 @@ export async function findDocuments(named: string[], cwd: string): Promise<{ fil
 export async function runAndCheck(
   named: string | string[] | undefined,
   cwd: string,
-  opts: { verbose?: boolean; silent?: boolean; mutate?: boolean; failOnPending?: boolean; failOnWeak?: boolean } = {}
+  opts: RunOptions = {}
 ): Promise<RunOutcome> {
   const { files: lldFiles, empty } = await findDocuments([named ?? []].flat(), cwd);
 
@@ -494,7 +516,7 @@ export async function runAndCheck(
   // Reporting nothing at all and exiting 0 reads as "everything passed".
   if (lldFiles.length === 0) {
     if (!opts.silent) console.log(noneFound(empty));
-    return { passed: 0, failed: 0, pending: 0, indirect: 0, shallow: 0, unread: 0, survivingMutations: 0, erroredMutations: 0, hadDrift: false, exitCode: 0 };
+    return { passed: 0, failed: 0, pending: 0, indirect: 0, shallow: 0, unread: 0, survivingMutations: 0, erroredMutations: 0, unmutated: 0, hadDrift: false, exitCode: 0 };
   }
 
   if (!opts.silent && empty.length > 0) console.log(noneFound(empty));
@@ -510,7 +532,7 @@ export const noneFound = (named: string[]): string =>
 export async function runContentAndCheck(
   content: string,
   cwd: string,
-  opts: { verbose?: boolean; silent?: boolean; mutate?: boolean; failOnPending?: boolean; failOnWeak?: boolean } = {}
+  opts: RunOptions = {}
 ): Promise<RunOutcome> {
   const doc = parse(content, resolve(cwd, "inline.lld.md"), cwd);
   return runDocs([{ doc, lldFile: "" }], cwd, opts);

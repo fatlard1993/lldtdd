@@ -33,7 +33,7 @@ Checks every claim, then does two more passes:
 - **Drift**, for a module changed since `HEAD`: did a function's signature or structure change under the claims that name it?
 - **Mutation**, once the claims pass: is there a small break in the code that no claim would notice?
 
-`--verbose` (or `-v`) shows the test derived for each claim: where it came from, the call, and the kind of assertion. `--no-mutate` skips the mutation pass, which is the slow part.
+`--verbose` (or `-v`) shows the test derived for each claim: where it came from, the call, and the kind of assertion. `--no-mutate` skips the mutation pass, which is the slow part. [Where a mutant runs](#where-a-mutant-runs) says what that pass can and can't touch.
 
 ### What makes a run fail
 
@@ -59,6 +59,31 @@ Drift findings and surviving mutations are printed, and never fail a run. They m
 The two have different jobs. `run` is the build gate, so it answers only what a build can act on: is anything it checked false? `mutate` is an audit you ask for, and its exit code lets you hold one document to that standard without holding every document to it.
 
 A mutant that fails to load is counted on its own line, never as killed: nothing caught it.
+
+## Where a mutant runs
+
+A mutant is your code with something wrong in it, and what goes wrong may be where it saves or what it deletes. So `run` and `mutate` never run one in your project. They run it in a copy, in the system's temporary folder, and throw the copy away. Ctrl-C removes it too; a `SIGKILL` or a power cut leaves a `lldtdd-copy-*` folder there. The copy is put back as it was before each mutant, all but its `node_modules`, so one can't spoil the next.
+
+A mutant finds its files in the copy when it reaches them from its working folder, from its own location, or from an environment variable that names a folder in your project.
+
+**The copy is not a sandbox. A mutant can still reach, for real:**
+
+- **your home folder**, and anything else outside the project: a module that saves to `~/.config/app` does so from a mutant too
+- **an absolute path written in your code or in a file it reads**, even one that points into the project
+- a package linked into `node_modules` from outside the project
+- a database, a server or any other service it connects to
+
+If a module can do harm there, point it somewhere harmless for the run with an environment variable, put `**mutate:** false` in its document, or pass `--no-mutate`. `lldtdd mutate` ignores the annotation, since it is asked for by name.
+
+The project is the git repository the module is in, or, outside one, the folder of the nearest `package.json`. The copy has everything in it, untracked and ignored files too, except:
+
+- `.git`
+- links to folders outside the project
+- the largest files, once the rest come to 256 MB; `node_modules` doesn't count toward that and is always copied
+
+There is a copy for each mutant tested at once, all sharing one copy of `node_modules` unless that links to the project's own packages, as a workspace's does. Allow that much room in the temporary folder. If claims that pass in your project fail in an unchanged copy, no mutant is run, and the output says why: they would fail for every mutant, and each would look caught. `run` still passes; `mutate` exits 1.
+
+The claims themselves run in your project, against your code as it is. What that writes is what your code writes, as with any test, so a claim that saves something should save it somewhere temporary.
 
 ## drift
 
@@ -93,4 +118,4 @@ None of these is needed.
 | `NO_COLOR` | Turns color off. It is also off when the output isn't a terminal. |
 | `LLDTDD_DEBUG=1` | On an error, prints the stack trace instead of one line. |
 | `LLDTDD_DEBUG_GEN=<path>` | Writes the last generated `bun:test` file to `<path>`, to see what a claim became. Overwritten by each document. |
-| `LLDTDD_MUTATION_CONCURRENCY` | How many mutants to test at once. Half the CPUs by default, at most 4. Set it to 1 for one at a time. |
+| `LLDTDD_MUTATION_CONCURRENCY` | How many mutants to test at once. Half the CPUs by default, at most 4. Set it to 1 for one at a time, and one copy of the project. |

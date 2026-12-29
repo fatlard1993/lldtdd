@@ -1,10 +1,11 @@
 import { writeFile, unlink, mkdir, rmdir, lstat } from "fs/promises";
 import { existsSync } from "fs";
-import { join, basename, extname } from "path";
+import { join, basename, extname, isAbsolute } from "path";
 import { tmpdir } from "os";
 import { randomUUID } from "crypto";
 import type { TestSuite, TestGroup, TestCase, RunResult, CaseResult, CaseStatus, AssertionStep } from "./types.ts";
-import { trackTempFile, untrackTempFile } from "./tempFiles.ts";
+import { trackTempFile, trackTempProcess, untrackTempFile } from "./tempFiles.ts";
+import type { Place } from "./projectCopy.ts";
 
 // The one import statement generated test files receive from lldtdd itself: path and binding
 // list both defined once, here. No example or self-hosted document exercises the db-lifecycle
@@ -30,13 +31,16 @@ const BROWSER_IMPORT = `import { inBrowser } from ${JSON.stringify(BROWSER_MODUL
 /** Runs a command to its end with all it printed, stdout then stderr. They go to files, not pipes:
  *  a failure's report under a DOM is hundreds of kilobytes, and bun test drops some of a report
  *  that size written into a pipe, (fail) lines with it. */
-export async function runCapturing(command: string[]): Promise<{ output: string; exitCode: number }> {
+export async function runCapturing(command: string[], place: Pick<Place, "cwd" | "env"> = { cwd: process.cwd(), env: process.env }): Promise<{ output: string; exitCode: number }> {
   const base = join(tmpdir(), `lldtdd-out-${randomUUID()}`);
   const files = [`${base}.out`, `${base}.err`];
   for (const file of files) trackTempFile(file);
   try {
-    const proc = Bun.spawn(command, { stdout: Bun.file(files[0]), stderr: Bun.file(files[1]), cwd: process.cwd() });
+    const proc = Bun.spawn(command, { stdout: Bun.file(files[0]), stderr: Bun.file(files[1]), cwd: place.cwd, env: place.env });
+    // Left running past an interrupt, it would go on writing where it was told to.
+    const untrack = trackTempProcess(() => proc.kill());
     const exitCode = await proc.exited;
+    untrack();
     const [out, err] = await Promise.all(files.map(file => Bun.file(file).text().catch(() => "")));
     return { output: out + err, exitCode };
   } finally {
@@ -47,7 +51,7 @@ export async function runCapturing(command: string[]): Promise<{ output: string;
   }
 }
 
-export async function runSuite(suite: TestSuite): Promise<RunResult> {
+export async function runSuite(suite: TestSuite, place?: Place): Promise<RunResult> {
   const moduleExists = suite.modulePath.length > 0 && existsSync(suite.modulePath);
   const start = Date.now();
 
@@ -58,7 +62,7 @@ export async function runSuite(suite: TestSuite): Promise<RunResult> {
   // tree -- the OS tmpdir has no node_modules ancestry to walk up to. Non-DOM suites (the vast
   // majority) keep using the OS tmpdir exactly as before.
   const needsDom = !!suite.moduleAstFacts?.componentClass;
-  const tmpDir = needsDom ? join(process.cwd(), ".lldtdd-tmp") : tmpdir();
+  const tmpDir = needsDom ? join(place?.cwd ?? process.cwd(), ".lldtdd-tmp") : tmpdir();
   if (needsDom) {
     // This path writes inside the user's project rather than the OS tmpdir, and the directory
     // name is fixed, so a repo can ship `.lldtdd-tmp` as a symlink and `mkdir(recursive)` would
@@ -72,7 +76,7 @@ export async function runSuite(suite: TestSuite): Promise<RunResult> {
   const tmpFile = join(tmpDir, `lldtdd-${randomUUID()}.test.ts`);
 
   try {
-    const _gen = generateTestFile(suite);
+    const _gen = generateTestFile(suite, place);
     // Registered before the write, so an interrupt mid-write cannot leave a file nothing is
     // tracking. The DOM path is the one that matters here: its scratch file has to live inside the
     // project to reach node_modules, so an interrupted run would otherwise strand it in the user's
@@ -81,7 +85,7 @@ export async function runSuite(suite: TestSuite): Promise<RunResult> {
     await writeFile(tmpFile, _gen);
     if (process.env.LLDTDD_DEBUG_GEN) await writeFile(process.env.LLDTDD_DEBUG_GEN, _gen);
 
-    const { output, exitCode } = await runCapturing(["bun", "test", "--timeout", "120000", tmpFile]);
+    const { output, exitCode } = await runCapturing(["bun", "test", "--timeout", "120000", tmpFile], place);
     return parseOutput(suite, output, Date.now() - start, exitCode);
   } finally {
     await unlink(tmpFile).catch(() => {});
@@ -184,7 +188,7 @@ export function hasDirectTest(tc: TestCase, hasSetup: boolean): boolean {
     || (tc.source !== "pending" && (tc.action.method !== undefined || hasSetup));
 }
 
-function generateTestFile(suite: TestSuite): string {
+function generateTestFile(suite: TestSuite, place?: Place): string {
   const cases = allCases(suite);
   const needsSpy = cases.some(isSpyAssertion);
   const needsMock = needsSpy
@@ -421,13 +425,17 @@ function generateTestFile(suite: TestSuite): string {
   // of which quote it via JSON.stringify. The unbounded version also rewrote the path wherever it
   // appeared inside a claim's own string literals (a description, an expected value), silently
   // corrupting the assertion so it failed against every mutant for a reason the author never wrote.
+  //
+  // The same place sends every other module to the copy a mutant runs in. One left behind would be a real
+  // module with the real files beside it.
   const source = lines.join("\n");
-  if (!suite.substitutedFor || suite.substitutedFor === suite.modulePath) return source;
-  const quoted = JSON.stringify(suite.substitutedFor).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return source.replace(
-    new RegExp(`(from |inBrowser\\()${quoted}`, "g"),
-    (_, pre) => pre + JSON.stringify(suite.modulePath)
-  );
+  if (!suite.substitutedFor && !place) return source;
+  return source.replace(/(from |inBrowser\()("(?:[^"\\]|\\.)*")/g, (whole, pre, quoted) => {
+    const path = JSON.parse(quoted) as string;
+    if (!isAbsolute(path)) return whole;
+    const target = path === suite.substitutedFor ? suite.modulePath : place?.within(path) ?? path;
+    return pre + JSON.stringify(target);
+  });
 }
 
 function generateGroup(group: TestGroup, indent: string, subjectAlias = "Subject", lifecycleAlias = subjectAlias, suppressLifecycle = false, hasSubjectCtor = false): string[] {
