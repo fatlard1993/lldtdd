@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { findBrowser, inBrowser } from "./browser.ts";
+import { answerEach } from "./translator/observed.ts";
 import { parse } from "./parser.ts";
 import { trackTempDir } from "./tempFiles.ts";
 import { mkdtemp } from "node:fs/promises";
@@ -92,6 +93,12 @@ describe("browser-backed claims", () => {
     const running = () => { try { return process.kill(pid, 0); } catch { return false; } };
     for (let i = 0; i < 100 && running(); i++) await Bun.sleep(50);
     expect(running()).toBe(false);
+  }, 60_000);
+
+  it.skipIf(!hasChrome)("answers with the part of an outcome that isn't true, and goes no further", async () => {
+    const mod = await browserFixture();
+    expect(await inBrowser(mod, answerEach("1 === 1 && 2 === 3 && null.x"))).toBe("not true: 2 === 3");
+    expect(await inBrowser(mod, answerEach("1 === 1 && (2 === 3 || true)"))).toBe(true);
   }, 60_000);
 
   it.skipIf(!hasChrome)("reports a page exception rather than a silent false answer", async () => {

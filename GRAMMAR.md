@@ -468,6 +468,8 @@ field checked, capture the result and compare it.
 -> result.X <= N
 ```
 
+Join comparisons with `&&` and `||`. When an `&&` is false, the run names the part that isn't true.
+
 ### Substring / sentinel assertion
 ```
 -> contains "text"

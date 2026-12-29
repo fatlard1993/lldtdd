@@ -79,9 +79,11 @@ describe("an outcome that asks a component something", () => {
 });
 
 describe("what it leaves alone", () => {
-  it("an outcome that is all JavaScript is asserted as written", () => {
+  it("an outcome that is all JavaScript is asserted as written, each part by name", () => {
     expect(translated("new Subject() captures b -> b.isOpen === false && b.text === \"it is gone\"")?.assertion.code)
-      .toBe("const b = new _SubjectCtor();\nexpect(b.isOpen === false && b.text === \"it is gone\").toBe(true);");
+      .toBe("const b = new _SubjectCtor();\n" +
+        "expect(Boolean(b.isOpen === false), \"not true: b.isOpen === false\").toBe(true);\n" +
+        "expect(b.text === \"it is gone\", \"not true: b.text === \\\"it is gone\\\"\").toBe(true);");
   });
 
   const pending: Array<[string, string]> = [

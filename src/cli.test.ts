@@ -246,3 +246,20 @@ describe("single-document commands", () => {
     expect(r.stderr).toContain("expected a document, got a directory");
   });
 });
+
+describe("a false claim joined by &&", () => {
+  it("names the part that isn't true, in a chain and in a scenario", async () => {
+    const dir = await workspaceWithDocs();
+    await writeFile(join(dir, "docs", "parts.lld.md"), [
+      "# S", "> ./subject.ts", "", "## D", "",
+      "- double(2) captures r -> r === 4 && r === 5 && r > 9",
+      "- Subject.double(2) captures s -> s === 4 && s === 6",
+      "- double(3) captures t -> t === 1 && t === 6 || t === 2",
+      "- double(4) captures u -> u && u.toFixed(1) === \"8.0\"", "",
+    ].join("\n"));
+    const { stdout } = cli(dir, "run", "docs/parts.lld.md", "--no-mutate");
+    const said = [...stdout.matchAll(/not true: (.*)/g)].map(m => m[1]);
+    expect(said).toEqual(["r === 5", "s === 6"]);
+    expect(stdout).toContain("1 passed, 3 failed");
+  }, 60_000);
+});

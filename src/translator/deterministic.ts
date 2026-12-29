@@ -1,6 +1,6 @@
 import type { RawAssertion, TestCase, ActionStep, AssertionStep } from "../types.ts";
 import { CALL_ON_SOMETHING } from "../parser.ts";
-import { observedScenario } from "./observed.ts";
+import { answerEach, expectEach, observedScenario } from "./observed.ts";
 
 // ── Value patterns ────────────────────────────────────────────────────
 
@@ -167,7 +167,7 @@ export function tryDeterministic(
     if (ctx?.browser && ctx.modulePath) {
       const body = assertion.scenario
         .map(step => (step.captures ? `const ${step.captures} = ${step.expression};` : `${step.expression};`))
-        .concat(`return Boolean(${outcome});`)
+        .concat(answerEach(outcome))
         .join("\n");
       return {
         description: assertion.raw,
@@ -191,7 +191,7 @@ export function tryDeterministic(
     // The outcome is a boolean expression over the captures, so it is asserted as written rather
     // than pattern-matched -- an author who has gone to the trouble of spelling out a sequence has
     // also said exactly what they expect at the end of it.
-    lines.push(`expect(${bindSubject(outcome)}).toBe(true);`);
+    lines.push(expectEach(outcome, bindSubject));
     return {
       description: assertion.raw,
       setup: [],
@@ -543,7 +543,7 @@ function matchInspectOutcome(outcome: string): AssertionStep | null {
   // so the test silently asserts something the author never wrote (a green that checks the wrong
   // thing). Whole-expression assertion is what the author meant, the same as a scenario's outcome.
   if (/\s(?:&&|\|\|)\s/.test(outcome)) {
-    return { type: "inspect", code: `expect(${outcome}).toBe(true);` };
+    return { type: "inspect", code: expectEach(outcome) };
   }
 
   const notContains = outcome.match(INSPECT_NOT_CONTAINS);

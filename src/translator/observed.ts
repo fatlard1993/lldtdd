@@ -57,8 +57,9 @@ function check(part: string): Check | null {
   return null;
 }
 
-/** Splits at each `&&` outside brackets and quotes. */
-function conjuncts(outcome: string): string[] {
+/** Splits at each `&&` outside brackets and quotes, or not at all beside an operator that binds looser: in
+ *  `a && b || c` neither side of the `&&` is a part that has to be true. */
+export function conjuncts(outcome: string): string[] {
   const parts: string[] = [];
   let depth = 0, quote = "", start = 0;
   for (let i = 0; i < outcome.length; i++) {
@@ -67,10 +68,28 @@ function conjuncts(outcome: string): string[] {
     if (`"'\``.includes(c)) quote = c;
     else if ("([{".includes(c)) depth++;
     else if (")]}".includes(c)) depth--;
+    else if (depth === 0 && /^(?:\|\||\?(?!\.)|=>)/.test(outcome.slice(i))) return [outcome.trim()];
     else if (depth === 0 && outcome.startsWith("&&", i)) { parts.push(outcome.slice(start, i)); start = i + 2; i++; }
   }
   return [...parts, outcome.slice(start)].map(part => part.trim());
 }
+
+/** Asserts an outcome a part at a time, so a failure names the part that isn't true. Like the `&&` it stands
+ *  for, it goes no further than the first false one, and only the last has to be `true` itself. */
+export function expectEach(outcome: string, bind = (code: string) => code): string {
+  const parts = conjuncts(outcome);
+  if (parts.length === 1) return `expect(${bind(outcome)}).toBe(true);`;
+  return parts.map((part, i) =>
+    `expect(${i < parts.length - 1 ? `Boolean(${bind(part)})` : bind(part)}, ${notTrue(part)}).toBe(true);`
+  ).join("\n");
+}
+
+/** The same in a page, whose answer is `true` or the part that isn't. */
+export function answerEach(outcome: string): string {
+  return [...conjuncts(outcome).map(part => `if (!(${part})) return ${notTrue(part)};`), "return true;"].join("\n");
+}
+
+const notTrue = (part: string): string => JSON.stringify(`not true: ${part}`);
 
 const withoutStrings = (code: string): string => code.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "''");
 
@@ -103,7 +122,7 @@ export function observedScenario(
     if (wait) return `await _clock.wait(${toMs(wait[1], wait[2])});`;
     return captures ? `const ${captures} = ${bind(expression)};` : `${bind(expression)};`;
   });
-  const expressions = parts.filter(part => !part.check).map(({ part }) => `expect(${bind(part)}).toBe(true);`);
+  const expressions = parts.filter(part => !part.check).map(({ part }) => `expect(${bind(part)}, ${notTrue(part)}).toBe(true);`);
   const checks = parts.flatMap(part => part.check?.code ?? []);
 
   const body = [
@@ -123,7 +142,7 @@ function inPage(steps: ScenarioStep[], parts: Array<{ part: string; check: Check
       return captures ? `const ${captures} = ${expression};` : `${expression};`;
     }),
     `const _unmet = [];`,
-    ...parts.filter(part => !part.check).map(({ part }) => `if ((${part}) !== true) _unmet.push(${JSON.stringify(`not true: ${part}`)});`),
+    ...parts.filter(part => !part.check).map(({ part }) => `if ((${part}) !== true) _unmet.push(${notTrue(part)});`),
     `return [..._unmet, ...await unmetInPage([${parts.flatMap(part => part.check?.code ?? []).join(", ")}])];`,
   ].join("\n");
   return `const _page = await inBrowser(${JSON.stringify(page)}, ${JSON.stringify(body)});\nexpect(_page).toEqual([]);`;
